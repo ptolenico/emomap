@@ -1,0 +1,1096 @@
+/* Affect Routes
+ * Draw delivery routes as single lines and paint stretches of them with
+ * emotion line styles (EmotionLines). Routes are stored as LineStrings;
+ * each route carries a list of painted stretches as fractions of its length.
+ */
+(function () {
+  'use strict';
+
+  const E = window.EmotionLines;
+  const START = { center: [16.372, 48.198], zoom: 13.2 }; // Vienna, incl. Favoriten
+  const STORE_KEY = 'affect-routes-v1';
+  const ORDER = ['neutral', 'happiness', 'sadness', 'fear', 'disgust', 'anger', 'surprise'];
+  const LABEL = Object.fromEntries(ORDER.map((k) => [k, E.EMOTIONS[k].label]));
+  const HIT_PX = 14;
+
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // ---------------------------------------------------------------- state
+  const state = {
+    routes: [],            // { id, name, coords: [[lng, lat], …], segs: [{ a, b, e }] }
+    activeId: null,
+    settings: { animated: !reduceMotion, scale: 1.4, basemap: 100, variants: { disgust: 'recoil', surprise: 'startle' } }
+  };
+  const ui = {
+    mode: 'draw',
+    brush: 'fear',
+    drawing: null,         // { coords: [], appendTo: id | null }
+    cursor: null,          // [x, y] screen position while drawing
+    paintStart: null,      // { routeId, f }
+    hover: null,           // { routeId, f, x, y }
+    highlight: null,       // { routeId, a, b }
+    drag: null,            // { routeId, i }
+    confirmDelete: null,
+    confirmDeleteAll: false
+  };
+  let viewVersion = 0, geomVersion = 0, needsRender = true;
+  const undoStack = [];
+
+  const byId = (id) => state.routes.find((r) => r.id === id);
+  const active = () => byId(state.activeId);
+
+  function load() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
+      if (saved && Array.isArray(saved.routes)) {
+        state.routes = saved.routes.filter((r) => Array.isArray(r.coords) && r.coords.length >= 2);
+        state.activeId = saved.activeId;
+        Object.assign(state.settings, saved.settings || {});
+        state.settings.variants = Object.assign({ disgust: 'recoil', surprise: 'startle' }, (saved.settings || {}).variants);
+        if (reduceMotion) state.settings.animated = false;
+      }
+    } catch (e) { /* storage unavailable: start empty */ }
+    if (!byId(state.activeId)) state.activeId = state.routes.length ? state.routes[0].id : null;
+    if (state.routes.length) ui.mode = 'paint';
+  }
+  let saveTimer = 0;
+  function save() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      try { localStorage.setItem(STORE_KEY, JSON.stringify({ routes: state.routes.map(plain), activeId: state.activeId, settings: state.settings })); } catch (e) { /* ignore */ }
+    }, 250);
+  }
+  const plain = (r) => ({ id: r.id, name: r.name, coords: r.coords, segs: r.segs });
+
+  function pushUndo() {
+    undoStack.push(JSON.stringify({ routes: state.routes.map(plain), activeId: state.activeId }));
+    if (undoStack.length > 60) undoStack.shift();
+  }
+  function undo() {
+    if (ui.drawing && ui.drawing.coords.length) { ui.drawing.coords.pop(); changed(); return; }
+    const snap = undoStack.pop();
+    if (!snap) { toast('Nothing to undo.'); return; }
+    const s = JSON.parse(snap);
+    state.routes = s.routes;
+    state.activeId = byId(s.activeId) ? s.activeId : (state.routes[0] || {}).id || null;
+    ui.paintStart = null;
+    commit();
+  }
+  function changed() { geomVersion++; needsRender = true; }
+  function commit() { changed(); save(); renderPanel(); }
+
+  // ------------------------------------------------------------- geometry
+  const R_EARTH = 6371008.8;
+  function hav(p, q) {
+    const toR = Math.PI / 180;
+    const dLat = (q[1] - p[1]) * toR, dLng = (q[0] - p[0]) * toR;
+    const a = Math.sin(dLat / 2) ** 2 + Math.cos(p[1] * toR) * Math.cos(q[1] * toR) * Math.sin(dLng / 2) ** 2;
+    return 2 * R_EARTH * Math.asin(Math.min(1, Math.sqrt(a)));
+  }
+  const metricCache = new WeakMap();
+  function metrics(r) {
+    let m = metricCache.get(r);
+    if (m && m.v === geomVersion) return m;
+    const cum = [0];
+    for (let i = 1; i < r.coords.length; i++) cum.push(cum[i - 1] + hav(r.coords[i - 1], r.coords[i]));
+    m = { v: geomVersion, cum, L: cum[cum.length - 1] || 0 };
+    metricCache.set(r, m);
+    return m;
+  }
+  function coordAt(r, meters) {
+    const { cum } = metrics(r);
+    let i = 1;
+    while (i < cum.length - 1 && cum[i] < meters) i++;
+    const seg = cum[i] - cum[i - 1] || 1, t = Math.max(0, Math.min(1, (meters - cum[i - 1]) / seg));
+    const p = r.coords[i - 1], q = r.coords[i];
+    return { c: [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t], i };
+  }
+  function sliceCoords(r, fa, fb) {
+    const { cum, L } = metrics(r);
+    const ma = fa * L, mb = fb * L;
+    const A = coordAt(r, ma), B = coordAt(r, mb);
+    const out = [A.c];
+    for (let i = A.i; i < B.i; i++) if (cum[i] > ma && cum[i] < mb) out.push(r.coords[i]);
+    out.push(B.c);
+    return out;
+  }
+  const project = (coords) => coords.map((c) => { const p = map.project(c); return [p.x, p.y]; });
+
+  // painted stretches -> full cover of [0, 1] with neutral gaps
+  function pieces(r) {
+    const out = [];
+    let at = 0;
+    for (const s of r.segs) {
+      if (s.a > at + 1e-6) out.push({ a: at, b: s.a, e: 'neutral' });
+      out.push({ a: s.a, b: s.b, e: s.e });
+      at = s.b;
+    }
+    if (at < 1 - 1e-6) out.push({ a: at, b: 1, e: 'neutral' });
+    return out;
+  }
+  function applyRange(r, a, b, e) {
+    if (b - a < 1e-5) return;
+    const out = [];
+    for (const s of r.segs) {
+      if (s.b <= a || s.a >= b) { out.push(s); continue; }
+      if (s.a < a) out.push({ a: s.a, b: a, e: s.e });
+      if (s.b > b) out.push({ a: b, b: s.b, e: s.e });
+    }
+    if (e !== 'neutral') out.push({ a, b, e });
+    out.sort((x, y) => x.a - y.a);
+    const merged = [];
+    for (const s of out) {
+      const last = merged[merged.length - 1];
+      if (s.b - s.a < 1e-5) continue;
+      if (last && last.e === s.e && Math.abs(last.b - s.a) < 1e-6) last.b = s.b;
+      else merged.push({ a: s.a, b: s.b, e: s.e });
+    }
+    r.segs = merged;
+  }
+  // keep painted stretches at the same distances when a route is extended
+  function rescaleSegs(r, oldL, newL) {
+    if (!oldL || !newL) return;
+    r.segs = r.segs.map((s) => ({ a: s.a * oldL / newL, b: Math.min(1, s.b * oldL / newL), e: s.e }));
+  }
+
+  const newId = () => 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+
+  // painted stretches inside [a, b], re-expressed as fractions of that part
+  function subSegs(segs, a, b) {
+    const w = b - a;
+    if (w <= 0) return [];
+    return segs
+      .filter((s) => s.b > a && s.a < b)
+      .map((s) => ({ a: (Math.max(s.a, a) - a) / w, b: (Math.min(s.b, b) - a) / w, e: s.e }))
+      .filter((s) => s.b - s.a > 1e-5);
+  }
+  // remove the stretch [a, b] from a route: trims an end, splits the route in two,
+  // or deletes it when nothing is left. Returns what happened.
+  function cutRange(r, a, b) {
+    const { L } = metrics(r);
+    const minF = 2 / Math.max(L, 1); // keep parts longer than ~2 m
+    const before = a > minF ? { coords: sliceCoords(r, 0, a), segs: subSegs(r.segs, 0, a) } : null;
+    const after = b < 1 - minF ? { coords: sliceCoords(r, b, 1), segs: subSegs(r.segs, b, 1) } : null;
+    if (!before && !after) { removeRoute(r.id); return 'deleted'; }
+    if (before && after) {
+      r.coords = before.coords; r.segs = before.segs;
+      const twin = { id: newId(), name: `${r.name} (2)`, coords: after.coords, segs: after.segs };
+      state.routes.splice(state.routes.indexOf(r) + 1, 0, twin);
+      return 'split';
+    }
+    const part = before || after;
+    r.coords = part.coords; r.segs = part.segs;
+    return 'trimmed';
+  }
+  function removeRoute(id) {
+    const i = state.routes.findIndex((x) => x.id === id);
+    if (i < 0) return;
+    state.routes.splice(i, 1);
+    if (state.activeId === id) {
+      const next = state.routes[Math.min(i, state.routes.length - 1)];
+      state.activeId = next ? next.id : null;
+    }
+    if (ui.paintStart && ui.paintStart.routeId === id) ui.paintStart = null;
+  }
+  function deleteRoute(id) {
+    const r = byId(id);
+    if (!r) return;
+    pushUndo();
+    removeRoute(id);
+    ui.confirmDelete = null;
+    toast(`${r.name} deleted. Undo (Ctrl Z) brings it back.`);
+    commit();
+  }
+
+  // nearest route position to a screen point
+  function nearest(pt, maxPx) {
+    let best = null;
+    const order = state.routes.slice().sort((x, y) => (y.id === state.activeId) - (x.id === state.activeId));
+    for (const r of order) {
+      const P = view(r).proj, { cum, L } = metrics(r);
+      for (let i = 1; i < P.length; i++) {
+        const [x1, y1] = P[i - 1], [x2, y2] = P[i];
+        const dx = x2 - x1, dy = y2 - y1, len2 = dx * dx + dy * dy || 1;
+        const t = Math.max(0, Math.min(1, ((pt[0] - x1) * dx + (pt[1] - y1) * dy) / len2));
+        const x = x1 + dx * t, y = y1 + dy * t, d = Math.hypot(pt[0] - x, pt[1] - y);
+        if (d <= maxPx && (!best || d < best.d - 0.5)) {
+          best = { routeId: r.id, f: L ? (cum[i - 1] + t * (cum[i] - cum[i - 1])) / L : 0, x, y, d, P };
+        }
+      }
+    }
+    // clicks close to a route's ends snap to the end, so trimming and painting to the end is easy
+    if (best) {
+      const P = best.P, first = P[0], last = P[P.length - 1];
+      if (Math.hypot(best.x - first[0], best.y - first[1]) < 12) { best.f = 0; best.x = first[0]; best.y = first[1]; }
+      else if (Math.hypot(best.x - last[0], best.y - last[1]) < 12) { best.f = 1; best.x = last[0]; best.y = last[1]; }
+      delete best.P;
+    }
+    return best;
+  }
+
+  // per-route screen geometry, cached until the view or the data changes
+  const viewCache = new WeakMap();
+  function view(r) {
+    const key = viewVersion + ':' + geomVersion;
+    let v = viewCache.get(r);
+    if (v && v.key === key) return v;
+    v = { key, proj: project(r.coords), pieces: pieces(r).map((p) => ({ ...p, pts: project(sliceCoords(r, p.a, p.b)) })) };
+    viewCache.set(r, v);
+    return v;
+  }
+
+  // -------------------------------------------------------------- drawing
+  const lineOpts = (e, t) => ({
+    scale: state.settings.scale,
+    time: t,
+    variant: state.settings.variants[e],
+    colour: E.EMOTIONS[e].hex
+  });
+  const poly = (pts) => pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join('');
+
+  function routeMarkup(t, forExport) {
+    const k = state.settings.scale;
+    let casing = '', lines = '';
+    for (const r of state.routes) {
+      const v = view(r), isActive = r.id === state.activeId && !forExport;
+      casing += `<path d="${poly(v.proj)}" fill="none" stroke="#FFFFFF" stroke-opacity="${isActive ? 0.95 : 0.7}" stroke-width="${(isActive ? 13 : 11) * k}" stroke-linecap="round" stroke-linejoin="round"/>`;
+      if (isActive) casing += `<path d="${poly(v.proj)}" fill="none" stroke="#1C211E" stroke-opacity=".18" stroke-width="${13 * k + 2}" stroke-linecap="round" stroke-linejoin="round" style="mix-blend-mode:multiply"/>` +
+        `<path d="${poly(v.proj)}" fill="none" stroke="#FFFFFF" stroke-width="${13 * k}" stroke-linecap="round" stroke-linejoin="round"/>`;
+      for (const p of v.pieces) lines += `<g data-e="${p.e}">${E.renderPoints(p.pts, p.e, lineOpts(p.e, t))}</g>`;
+    }
+    return casing + lines;
+  }
+
+  function overlayMarkup(t) {
+    const k = state.settings.scale;
+    let html = routeMarkup(t, false);
+    const r = active();
+
+    // highlighted stretch (hovered row in the panel)
+    if (ui.highlight) {
+      const hr = byId(ui.highlight.routeId);
+      if (hr) html = band(hr, ui.highlight.a, ui.highlight.b, '#1C211E', 0.12) + html;
+    }
+    // paint / cut preview
+    const ranging = ui.mode === 'paint' || ui.mode === 'cut';
+    if (ranging && ui.paintStart) {
+      const pr = byId(ui.paintStart.routeId);
+      const s = ui.paintStart;
+      if (pr) {
+        const endF = ui.hover && ui.hover.routeId === s.routeId ? ui.hover.f : s.f;
+        const a = Math.min(s.f, endF), b = Math.max(s.f, endF);
+        const colour = ui.mode === 'cut' ? '#D1352B' : E.EMOTIONS[ui.brush].hex;
+        if (ui.mode === 'cut') html += cutMark(pr, a, b);
+        else html = band(pr, a, b, colour, 0.28) + html;
+        const p = project([coordAt(pr, s.f * metrics(pr).L).c])[0];
+        html += `<circle cx="${p[0]}" cy="${p[1]}" r="${5 + 1.5 * k}" fill="${colour}" stroke="#FFFFFF" stroke-width="2"/>`;
+      }
+    }
+    if (ranging && ui.hover) {
+      html += `<circle cx="${ui.hover.x}" cy="${ui.hover.y}" r="${6 + 1.5 * k}" fill="none" stroke="${ui.mode === 'cut' ? '#D1352B' : '#1C211E'}" stroke-width="1.5"/>`;
+    }
+    // route being drawn
+    if (ui.drawing) {
+      const pts = project(ui.drawing.coords);
+      const rubber = ui.cursor && pts.length ? [pts[pts.length - 1], ui.cursor] : null;
+      if (pts.length > 1) html += `<path d="${poly(pts)}" fill="none" stroke="#1C211E" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`;
+      if (rubber) html += `<path d="${poly(rubber)}" fill="none" stroke="#1C211E" stroke-width="1.5" stroke-dasharray="4 4"/>`;
+      const startAt = ui.drawing.appendTo ? Math.max(0, pts.length - 1) : 0;
+      pts.forEach((p, i) => { if (i >= startAt) html += `<circle cx="${p[0]}" cy="${p[1]}" r="${i === pts.length - 1 ? 4.5 : 3.5}" fill="#FFFFFF" stroke="#1C211E" stroke-width="1.5"/>`; });
+    }
+    // vertex handles
+    if (ui.mode === 'edit' && r) {
+      view(r).proj.forEach((p, i) => { html += `<circle class="handle" data-i="${i}" cx="${p[0]}" cy="${p[1]}" r="6"/>`; });
+    }
+    return html;
+  }
+  function band(r, a, b, colour, opacity) {
+    if (b - a < 1e-5) return '';
+    const pts = project(sliceCoords(r, a, b));
+    return `<path d="${poly(pts)}" fill="none" stroke="${colour}" stroke-opacity="${opacity}" stroke-width="${22 * state.settings.scale}" stroke-linecap="round" stroke-linejoin="round"/>`;
+  }
+  function cutMark(r, a, b) {
+    if (b - a < 1e-5) return '';
+    const d = poly(project(sliceCoords(r, a, b)));
+    const w = 22 * state.settings.scale;
+    return `<path d="${d}" fill="none" stroke="#FFFFFF" stroke-opacity=".85" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>` +
+      `<path d="${d}" fill="none" stroke="#D1352B" stroke-width="1.6" stroke-dasharray="5 4"/>`;
+  }
+
+  // ------------------------------------------------------------------ map
+  let map, overlay, veil;
+
+  // style.json by default; another style file in this folder can be chosen
+  // with ?style=style-raster-basemap-at.json
+  async function getStyle() {
+    const asked = new URLSearchParams(location.search).get('style');
+    const file = asked && /^[\w.-]+\.json$/.test(asked) ? asked : 'style.json';
+    try {
+      const res = await fetch(file, { cache: 'no-cache' });
+      if (!res.ok) throw new Error(res.status);
+      return await res.json();
+    } catch (e) {
+      // e.g. opened from file:// without a server
+      return window.AFFECT_ROUTES_FALLBACK_STYLE;
+    }
+  }
+
+  async function init() {
+    load();
+    const style = await getStyle();
+    const saved = active();
+    map = new maplibregl.Map({
+      container: 'map',
+      style,
+      center: style.center || START.center,
+      zoom: style.zoom != null ? style.zoom : START.zoom,
+      maxZoom: 20,
+      attributionControl: { compact: true },
+      canvasContextAttributes: { preserveDrawingBuffer: true }
+    });
+    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+    map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left');
+
+    // a paper-coloured veil between basemap and routes fades any basemap style
+    veil = document.createElement('div');
+    veil.className = 'basemap-veil';
+    map.getCanvasContainer().appendChild(veil);
+    overlay = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    overlay.setAttribute('class', 'route-overlay');
+    map.getCanvasContainer().appendChild(overlay);
+    applyBasemap();
+
+    map.on('load', () => {
+      if (saved) fitRoute(saved, false);
+    });
+    map.on('move', () => { viewVersion++; needsRender = true; });
+    map.on('resize', () => { viewVersion++; needsRender = true; });
+    map.on('click', onMapClick);
+    map.on('dblclick', onMapDblClick);
+    map.on('mousemove', onMapMove);
+    map.on('mouseout', () => { ui.cursor = null; ui.hover = null; needsRender = true; });
+
+    overlay.addEventListener('pointerdown', onHandleDown);
+    overlay.addEventListener('dblclick', onHandleDblClick);
+
+    bindPanel();
+    setMode(ui.mode);
+    renderPanel();
+    requestAnimationFrame(loop);
+  }
+
+  function loop(now) {
+    if (state.settings.animated || needsRender) {
+      overlay.innerHTML = overlayMarkup(state.settings.animated ? now / 1000 : null);
+      needsRender = false;
+    }
+    requestAnimationFrame(loop);
+  }
+
+  function fitRoute(r, animate) {
+    const b = new maplibregl.LngLatBounds();
+    r.coords.forEach((c) => b.extend(c));
+    map.fitBounds(b, { padding: 80, maxZoom: 17, duration: animate === false ? 0 : 600 });
+  }
+
+  const VEIL_COLOUR = '255, 255, 255';
+  const veilAlpha = () => (1 - state.settings.basemap / 100) * 0.92;
+  function applyBasemap() {
+    if (veil) veil.style.background = `rgba(${VEIL_COLOUR}, ${veilAlpha()})`;
+  }
+
+  // --------------------------------------------------------- interaction
+  const pt = (e) => [e.point.x, e.point.y];
+
+  function onMapClick(e) {
+    if (ui.drag) return;
+    if (ui.mode === 'draw') {
+      if (!ui.drawing) ui.drawing = { coords: [], appendTo: null };
+      const last = ui.drawing.coords[ui.drawing.coords.length - 1];
+      if (last) {
+        const p = map.project(last);
+        if (Math.hypot(p.x - e.point.x, p.y - e.point.y) < 4) return; // second click of a double-click
+      }
+      ui.drawing.coords.push([e.lngLat.lng, e.lngLat.lat]);
+      changed(); updateHint();
+      return;
+    }
+    const n = nearest(pt(e), HIT_PX);
+    if (ui.mode === 'paint' || ui.mode === 'cut') {
+      if (!n) { if (!state.routes.length) toast('Draw a route first.'); return; }
+      if (n.routeId !== state.activeId) { state.activeId = n.routeId; renderPanel(); }
+      if (!ui.paintStart || ui.paintStart.routeId !== n.routeId) {
+        ui.paintStart = { routeId: n.routeId, f: n.f };
+      } else {
+        const r = byId(n.routeId);
+        const a = Math.min(ui.paintStart.f, n.f), b = Math.max(ui.paintStart.f, n.f);
+        ui.paintStart = null;
+        if (b - a < 1e-4) { needsRender = true; updateHint(); return; }
+        pushUndo();
+        if (ui.mode === 'paint') applyRange(r, a, b, ui.brush);
+        else {
+          const name = r.name, what = cutRange(r, a, b);
+          toast(what === 'split' ? `${name} was split in two.` : what === 'deleted' ? `${name} was removed completely. Undo brings it back.` : `${name} was trimmed.`);
+        }
+        commit();
+      }
+      needsRender = true; updateHint();
+      return;
+    }
+    if (ui.mode === 'edit' && n && n.routeId !== state.activeId) {
+      state.activeId = n.routeId; needsRender = true; renderPanel();
+    }
+  }
+  function onMapDblClick(e) {
+    if (ui.mode === 'draw' || ui.mode === 'edit') e.preventDefault();
+    if (ui.mode === 'draw' && ui.drawing) finishDrawing();
+  }
+  function onMapMove(e) {
+    const wrap = map.getContainer().parentElement;
+    if (ui.mode === 'draw') {
+      ui.cursor = pt(e);
+      if (ui.drawing) needsRender = true;
+      wrap.classList.remove('on-route');
+      return;
+    }
+    const n = nearest(pt(e), HIT_PX);
+    wrap.classList.toggle('on-route', !!n);
+    if (ui.mode === 'paint' || ui.mode === 'cut') {
+      ui.hover = n;
+      needsRender = true;
+    }
+  }
+
+  function startDrawing(appendTo) {
+    ui.paintStart = null;
+    const r = appendTo && byId(appendTo);
+    ui.drawing = { coords: r ? r.coords.slice() : [], appendTo: r ? r.id : null };
+    setMode('draw');
+    changed();
+  }
+  function finishDrawing() {
+    const d = ui.drawing;
+    if (!d) return;
+    // drop repeated points left by double-clicks
+    const coords = d.coords.filter((c, i, arr) => {
+      if (!i) return true;
+      const p = map.project(arr[i - 1]), q = map.project(c);
+      return Math.hypot(p.x - q.x, p.y - q.y) >= 4;
+    });
+    if (coords.length < 2) { toast('A route needs at least two points.'); return; }
+    pushUndo();
+    if (d.appendTo && byId(d.appendTo)) {
+      const r = byId(d.appendTo);
+      const oldL = metrics(r).L;
+      r.coords = coords;
+      changed();
+      rescaleSegs(r, oldL, metrics(r).L);
+      state.activeId = r.id;
+      toast(`${r.name} extended.`);
+    } else {
+      const n = state.routes.length + 1;
+      const r = { id: 'r' + Date.now().toString(36), name: `Route ${n}`, coords, segs: [] };
+      state.routes.push(r);
+      state.activeId = r.id;
+      toast(`${r.name} saved. Pick a feeling, then click two points on the route to paint that stretch.`);
+    }
+    ui.drawing = null;
+    commit();
+    setMode('paint');
+  }
+  function cancelAction() {
+    if (ui.drawing) { ui.drawing = null; changed(); }
+    ui.paintStart = null;
+    needsRender = true;
+    updateHint();
+  }
+
+  // vertex editing
+  function onHandleDown(e) {
+    const h = e.target.closest('.handle');
+    if (!h || ui.mode !== 'edit') return;
+    e.preventDefault(); e.stopPropagation();
+    const r = active();
+    if (!r) return;
+    pushUndo();
+    ui.drag = { routeId: r.id, i: +h.dataset.i };
+    map.dragPan.disable();
+    const rect = map.getContainer().getBoundingClientRect();
+    const move = (ev) => {
+      const ll = map.unproject([ev.clientX - rect.left, ev.clientY - rect.top]);
+      r.coords[ui.drag.i] = [ll.lng, ll.lat];
+      changed();
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      map.dragPan.enable();
+      setTimeout(() => { ui.drag = null; }, 0);
+      commit();
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  }
+  function onHandleDblClick(e) {
+    const h = e.target.closest('.handle');
+    if (!h) return;
+    e.preventDefault(); e.stopPropagation();
+    const r = active();
+    if (!r) return;
+    if (r.coords.length <= 2) { toast('A route needs at least two points.'); return; }
+    // the two pointerdowns of the double-click already pushed undo snapshots
+    undoStack.pop();
+    r.coords.splice(+h.dataset.i, 1);
+    commit();
+  }
+
+  // --------------------------------------------------------------- panel
+  function setMode(mode) {
+    if (mode !== 'draw' && ui.drawing) {
+      if (ui.drawing.coords.length >= 2 && ui.drawing.coords.length > (ui.drawing.appendTo ? (byId(ui.drawing.appendTo) || { coords: [] }).coords.length : 1)) finishDrawing();
+      else ui.drawing = null;
+    }
+    ui.mode = mode;
+    ui.paintStart = null;
+    ui.hover = null;
+    document.querySelectorAll('#modes button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
+    const wrap = map.getContainer().parentElement;
+    wrap.classList.remove('mode-draw', 'mode-paint', 'mode-cut', 'mode-edit');
+    wrap.classList.add('mode-' + mode);
+    if (mode === 'draw' || mode === 'edit') map.doubleClickZoom.disable(); else map.doubleClickZoom.enable();
+    needsRender = true;
+    updateHint();
+  }
+
+  function setBrush(e) {
+    ui.brush = e;
+    document.querySelectorAll('.brush').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.e === e)));
+    if (ui.mode !== 'paint') setMode('paint');
+    needsRender = true;
+    updateHint();
+  }
+
+  function updateHint() {
+    const text = $('hint-text'), acts = $('hint-actions'), hint = $('hint');
+    let msg = '', buttons = [];
+    if (ui.mode === 'draw') {
+      if (!ui.drawing || !ui.drawing.coords.length) msg = ui.drawing && ui.drawing.appendTo ? 'Click on the map to add points to the end of the route.' : 'Click on the map to start a route.';
+      else {
+        msg = 'Click to add points. Double-click or press Enter to finish.';
+        buttons = [['Finish', 'finish', true], ['Undo point', 'undo-point'], ['Cancel', 'cancel']];
+      }
+    } else if (ui.mode === 'paint') {
+      if (!state.routes.length) msg = 'Draw a route first.';
+      else if (!ui.paintStart) msg = ui.brush === 'neutral'
+        ? 'Resetting to neutral: click the route where the stretch starts.'
+        : `Painting ${LABEL[ui.brush].toLowerCase()}: click the route where the stretch starts.`;
+      else { msg = 'Now click where the stretch ends.'; buttons = [['Cancel', 'cancel']]; }
+    } else if (ui.mode === 'cut') {
+      if (!state.routes.length) msg = 'Draw a route first.';
+      else if (!ui.paintStart) msg = 'Cutting: click where the part to remove starts. Clicks near an end snap to it.';
+      else { msg = 'Now click where the part to remove ends.'; buttons = [['Cancel', 'cancel']]; }
+    } else {
+      msg = active() ? 'Drag points to move them. Double-click a point to delete it. Delete removes the selected route.' : 'Click a route to select it.';
+    }
+    text.textContent = msg;
+    acts.innerHTML = buttons.map(([label, act, primary]) => `<button type="button" data-act="${act}"${primary ? ' class="primary"' : ''}>${label}</button>`).join('');
+    hint.classList.toggle('idle', !msg);
+  }
+
+  function linePreview(e, w, h, k) {
+    return `<svg viewBox="0 0 ${w} ${h}" aria-hidden="true">${E.renderPoints([[3, h / 2], [w - 3, h / 2]], e, { scale: k, variant: state.settings.variants[e], colour: E.EMOTIONS[e].hex })}</svg>`;
+  }
+
+  function renderBrushes() {
+    $('brushes').innerHTML = ORDER.map((e, i) => `
+      <button type="button" class="brush" id="brush-${e}" data-e="${e}" aria-pressed="${ui.brush === e}" style="--c:${E.EMOTIONS[e].hex}">
+        ${linePreview(e, 96, 20, 1)}
+        <span class="name">${LABEL[e]}</span>
+        <kbd>${i + 1}</kbd>
+      </button>`).join('');
+  }
+
+  const km = (m) => (m / 1000).toFixed(2);
+
+  function renderPanel() {
+    const list = $('routes');
+    $('routes-empty').hidden = state.routes.length > 0;
+    list.innerHTML = state.routes.map((r) => {
+      const { L } = metrics(r);
+      const isActive = r.id === state.activeId;
+      const strip = pieces(r).map((p) => `<span style="flex:${(p.b - p.a).toFixed(4)};background:${E.EMOTIONS[p.e].hex}" title="${LABEL[p.e]}"></span>`).join('');
+      const confirming = ui.confirmDelete === r.id;
+      return `<li class="route${isActive ? ' active' : ''}" data-id="${r.id}">
+        <div class="route-top">
+          ${isActive
+            ? `<input class="route-name" id="name-${r.id}" value="${esc(r.name)}" aria-label="Route name">`
+            : `<button type="button" class="route-select" data-act="select">${esc(r.name)}</button>`}
+          <button type="button" class="route-delete${confirming ? ' confirming' : ''}" data-act="delete" aria-label="Delete ${esc(r.name)}">${confirming ? 'Delete?' : 'Delete'}</button>
+        </div>
+        <div class="route-sub">
+          <div class="strip" aria-hidden="true">${strip}</div>
+          <span class="route-meta">${km(L)} km · ${r.segs.length} painted</span>
+        </div>
+        ${isActive ? `<div class="route-actions">
+          <button type="button" class="btn-small" data-act="zoom">Zoom to</button>
+          <button type="button" class="btn-small" data-act="extend">Extend</button>
+          <button type="button" class="btn-small" data-act="cut">Cut part</button>
+          <button type="button" class="btn-small" data-act="clear">Clear paint</button>
+        </div>` : ''}
+      </li>`;
+    }).join('');
+
+    const r = active();
+    $('segments-block').hidden = !r;
+    if (r) {
+      const { L } = metrics(r);
+      $('h-segs').textContent = `Stretches of ${r.name}`;
+      $('segments').innerHTML = pieces(r).map((p, i) => `
+        <li class="segment" data-i="${i}" data-a="${p.a}" data-b="${p.b}">
+          ${linePreview(p.e, 48, 16, 0.8)}
+          <select aria-label="Feeling for ${km(p.a * L)} to ${km(p.b * L)} km" data-act="set">
+            ${ORDER.map((e) => `<option value="${e}"${e === p.e ? ' selected' : ''}>${LABEL[e]}</option>`).join('')}
+          </select>
+          <span class="seg-actions">
+            ${p.e === 'neutral' ? '' : '<button type="button" data-act="unpaint">Clear</button>'}
+            <button type="button" data-act="remove" class="remove">Remove</button>
+          </span>
+          <span class="range">${km(p.a * L)}–${km(p.b * L)} km</span>
+        </li>`).join('');
+    }
+    updateHint();
+  }
+
+  function bindPanel() {
+    renderBrushes();
+    $('variant-disgust').value = state.settings.variants.disgust;
+    $('variant-surprise').value = state.settings.variants.surprise;
+
+    $('modes').addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (b) setMode(b.dataset.mode);
+    });
+    $('brushes').addEventListener('click', (e) => {
+      const b = e.target.closest('.brush');
+      if (b) setBrush(b.dataset.e);
+    });
+    ['disgust', 'surprise'].forEach((k) => $('variant-' + k).addEventListener('change', (e) => {
+      state.settings.variants[k] = e.target.value;
+      renderBrushes(); renderPanel(); save(); needsRender = true;
+    }));
+    $('new-route').addEventListener('click', () => startDrawing(null));
+
+    $('routes').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-act]');
+      const li = e.target.closest('.route');
+      if (!li) return;
+      const r = byId(li.dataset.id);
+      const act = b ? b.dataset.act : null;
+      if (act !== 'delete') ui.confirmDelete = null;
+      if (act === 'select') { state.activeId = r.id; ui.paintStart = null; needsRender = true; renderPanel(); save(); }
+      else if (act === 'zoom') fitRoute(r);
+      else if (act === 'extend') startDrawing(r.id);
+      else if (act === 'clear') { if (r.segs.length) { pushUndo(); r.segs = []; commit(); } }
+      else if (act === 'cut') { state.activeId = r.id; setMode('cut'); }
+      else if (act === 'delete') {
+        if (ui.confirmDelete !== r.id) { ui.confirmDelete = r.id; renderPanel(); return; }
+        deleteRoute(r.id);
+      }
+      else if (ui.confirmDelete) { ui.confirmDelete = null; renderPanel(); }
+    });
+    $('routes').addEventListener('change', (e) => {
+      if (!e.target.classList.contains('route-name')) return;
+      const r = active();
+      const name = e.target.value.trim();
+      if (r && name && name !== r.name) { pushUndo(); r.name = name; commit(); }
+    });
+
+    const segs = $('segments');
+    segs.addEventListener('change', (e) => {
+      const li = e.target.closest('.segment');
+      const r = active();
+      if (!li || !r) return;
+      pushUndo();
+      applyRange(r, +li.dataset.a, +li.dataset.b, e.target.value);
+      commit();
+    });
+    segs.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-act]');
+      const li = e.target.closest('.segment');
+      const r = active();
+      if (!b || !li || !r) return;
+      pushUndo();
+      ui.highlight = null;
+      if (b.dataset.act === 'unpaint') applyRange(r, +li.dataset.a, +li.dataset.b, 'neutral');
+      else if (b.dataset.act === 'remove') {
+        const name = r.name, what = cutRange(r, +li.dataset.a, +li.dataset.b);
+        toast(what === 'split' ? `Stretch removed; ${name} was split in two.` : what === 'deleted' ? `${name} was removed completely. Undo brings it back.` : 'Stretch removed from the route.');
+      }
+      commit();
+    });
+    segs.addEventListener('mouseover', (e) => {
+      const li = e.target.closest('.segment');
+      const r = active();
+      ui.highlight = li && r ? { routeId: r.id, a: +li.dataset.a, b: +li.dataset.b } : null;
+      needsRender = true;
+    });
+    segs.addEventListener('mouseleave', () => { ui.highlight = null; needsRender = true; });
+
+    const setMotion = (on) => {
+      state.settings.animated = on;
+      document.querySelectorAll('#motion button').forEach((b) => b.setAttribute('aria-pressed', String((b.dataset.v === 'on') === on)));
+      needsRender = true; save();
+    };
+    $('motion').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setMotion(b.dataset.v === 'on'); });
+    setMotion(state.settings.animated);
+
+    const sc = $('scale');
+    sc.value = state.settings.scale;
+    $('scale-out').textContent = (+sc.value).toFixed(1) + '×';
+    sc.addEventListener('input', () => {
+      state.settings.scale = +sc.value;
+      $('scale-out').textContent = (+sc.value).toFixed(1) + '×';
+      needsRender = true; save();
+    });
+    const bm = $('basemap');
+    bm.value = state.settings.basemap;
+    $('basemap-out').textContent = bm.value + '%';
+    bm.addEventListener('input', () => {
+      state.settings.basemap = +bm.value;
+      $('basemap-out').textContent = bm.value + '%';
+      applyBasemap(); save();
+    });
+
+    $('hint-actions').addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      if (b.dataset.act === 'finish') finishDrawing();
+      if (b.dataset.act === 'undo-point') { if (ui.drawing) { ui.drawing.coords.pop(); changed(); updateHint(); } }
+      if (b.dataset.act === 'cancel') cancelAction();
+    });
+
+    $('undo').addEventListener('click', undo);
+    $('export-geojson').addEventListener('click', exportGeoJSON);
+    $('import-geojson').addEventListener('change', importGeoJSON);
+    $('export-svg').addEventListener('click', exportSVG);
+    $('export-image').addEventListener('click', openExportDialog);
+    $('export-form').addEventListener('submit', onExportSubmit);
+    ['exp-scale'].forEach((id) => $(id).addEventListener('change', updateExportSize));
+    let allTimer = 0;
+    $('delete-all').addEventListener('click', () => {
+      const btn = $('delete-all');
+      if (!state.routes.length) { toast('There are no routes to delete.'); return; }
+      if (!ui.confirmDeleteAll) {
+        ui.confirmDeleteAll = true;
+        btn.textContent = `Delete all ${state.routes.length}?`;
+        btn.classList.add('primary');
+        clearTimeout(allTimer);
+        allTimer = setTimeout(() => { ui.confirmDeleteAll = false; btn.textContent = 'Delete all routes'; btn.classList.remove('primary'); }, 4000);
+        return;
+      }
+      clearTimeout(allTimer);
+      pushUndo();
+      const n = state.routes.length;
+      state.routes = []; state.activeId = null; ui.paintStart = null; ui.confirmDeleteAll = false;
+      btn.textContent = 'Delete all routes'; btn.classList.remove('primary');
+      toast(`${n} route${n > 1 ? 's' : ''} deleted. Undo brings them back.`);
+      commit();
+    });
+
+    document.addEventListener('keydown', (e) => {
+      const tag = (e.target.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
+      if ($('export-dialog').open) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); return; }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const key = e.key.toLowerCase();
+      if (key === 'd') setMode('draw');
+      else if (key === 'p') setMode('paint');
+      else if (key === 'e') setMode('edit');
+      else if (key === 'c') setMode('cut');
+      else if ((key === 'delete' || (key === 'backspace' && ui.mode === 'edit')) && !ui.drawing && active()) { e.preventDefault(); deleteRoute(state.activeId); }
+      else if (/^[1-7]$/.test(key)) setBrush(ORDER[+key - 1]);
+      else if (key === 'enter' && ui.drawing) finishDrawing();
+      else if (key === 'escape') cancelAction();
+      else if (key === 'backspace' && ui.drawing && ui.drawing.coords.length) { e.preventDefault(); ui.drawing.coords.pop(); changed(); updateHint(); }
+    });
+  }
+
+  // ------------------------------------------------------------ data i/o
+  function stamp() {
+    const d = new Date(), p = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`;
+  }
+  function download(name, blob) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
+
+  function exportGeoJSON() {
+    if (!state.routes.length) { toast('There are no routes to export yet.'); return; }
+    const features = [];
+    for (const r of state.routes) {
+      const { L } = metrics(r);
+      const all = pieces(r);
+      const segProps = (p) => ({
+        emotion: p.e,
+        shape: state.settings.variants[p.e] || null,
+        from: +p.a.toFixed(6), to: +p.b.toFixed(6),
+        from_m: Math.round(p.a * L), to_m: Math.round(p.b * L)
+      });
+      features.push({
+        type: 'Feature',
+        properties: { kind: 'route', id: r.id, name: r.name, length_m: Math.round(L), segments: all.map(segProps) },
+        geometry: { type: 'LineString', coordinates: r.coords.map((c) => [+c[0].toFixed(7), +c[1].toFixed(7)]) }
+      });
+      all.forEach((p, i) => features.push({
+        type: 'Feature',
+        properties: Object.assign({ kind: 'segment', route_id: r.id, route_name: r.name, order: i }, segProps(p)),
+        geometry: { type: 'LineString', coordinates: sliceCoords(r, p.a, p.b).map((c) => [+c[0].toFixed(7), +c[1].toFixed(7)]) }
+      }));
+    }
+    const fc = { type: 'FeatureCollection', features };
+    download(`affect-routes-${stamp()}.geojson`, new Blob([JSON.stringify(fc, null, 1)], { type: 'application/geo+json' }));
+    toast('GeoJSON exported: one feature per route plus one per stretch.');
+  }
+
+  function importGeoJSON(e) {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    file.text().then((txt) => {
+      let data;
+      try { data = JSON.parse(txt); } catch (err) { toast('That file is not valid JSON.'); return; }
+      const feats = data.type === 'FeatureCollection' ? data.features : data.type === 'Feature' ? [data] : [{ type: 'Feature', properties: {}, geometry: data }];
+      const added = [];
+      for (const f of feats || []) {
+        if (!f || !f.geometry) continue;
+        const props = f.properties || {};
+        if (props.kind === 'segment') continue;
+        const lines = f.geometry.type === 'LineString' ? [f.geometry.coordinates]
+          : f.geometry.type === 'MultiLineString' ? f.geometry.coordinates : [];
+        lines.forEach((coords, j) => {
+          if (!Array.isArray(coords) || coords.length < 2) return;
+          const r = {
+            id: 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+            name: (props.name || file.name.replace(/\.[^.]+$/, '')) + (lines.length > 1 ? ` (${j + 1})` : ''),
+            coords: coords.map((c) => [+c[0], +c[1]]),
+            segs: []
+          };
+          const L = r.coords.reduce((s, c, i) => (i ? s + hav(r.coords[i - 1], c) : 0), 0);
+          (Array.isArray(props.segments) ? props.segments : []).forEach((s) => {
+            const e2 = ORDER.includes(s.emotion) ? s.emotion : null;
+            if (!e2) return;
+            const a = s.from != null ? +s.from : L ? +s.from_m / L : 0;
+            const b = s.to != null ? +s.to : L ? +s.to_m / L : 0;
+            if (b > a) applyRange(r, Math.max(0, a), Math.min(1, b), e2);
+          });
+          added.push(r);
+        });
+      }
+      if (!added.length) { toast('No lines found in that file.'); return; }
+      pushUndo();
+      state.routes.push(...added);
+      state.activeId = added[0].id;
+      commit();
+      const b = new maplibregl.LngLatBounds();
+      added.forEach((r) => r.coords.forEach((c) => b.extend(c)));
+      map.fitBounds(b, { padding: 80, maxZoom: 17 });
+      toast(`Imported ${added.length} route${added.length > 1 ? 's' : ''}.`);
+    });
+  }
+
+  function svgDocument() {
+    const c = map.getContainer();
+    const w = c.clientWidth, h = c.clientHeight;
+    return {
+      w, h,
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${routeMarkup(null, true)}</svg>`
+    };
+  }
+  function exportSVG() {
+    if (!state.routes.length) { toast('There are no routes to export yet.'); return; }
+    download(`affect-routes-${stamp()}.svg`, new Blob([svgDocument().svg], { type: 'image/svg+xml' }));
+    toast('SVG exported with the lines as they sit in the current view.');
+  }
+  // ------------------------------------------------------------ image export
+  function usedFeelings() {
+    const used = new Set();
+    state.routes.forEach((r) => pieces(r).forEach((p) => used.add(p.e)));
+    return ORDER.filter((e) => used.has(e));
+  }
+  function updateExportSize() {
+    const c = map.getContainer(), S = +$('exp-scale').value;
+    $('exp-size').textContent = `${Math.round(c.clientWidth * S)} × ${Math.round(c.clientHeight * S)} px`;
+  }
+  function openExportDialog() {
+    if (!state.routes.length) { toast('Draw a route first, then export the map as an image.'); return; }
+    updateExportSize();
+    $('export-dialog').showModal();
+  }
+  function onExportSubmit(e) {
+    const submitter = e.submitter;
+    if (!submitter || submitter.value !== 'export') return; // Cancel closes the dialog
+    exportImage({
+      title: $('exp-title').value.trim(),
+      legend: $('exp-legend').checked,
+      basemap: $('exp-basemap').checked,
+      scale: +$('exp-scale').value,
+      format: $('exp-format').value
+    });
+  }
+  const loadSvg = (svg) => new Promise((res, rej) => {
+    const img = new Image();
+    img.onload = () => res(img);
+    img.onerror = () => rej(new Error('svg'));
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  });
+  const waitIdle = () => new Promise((res) => {
+    let done = false;
+    const fin = () => { if (!done) { done = true; res(); } };
+    map.once('idle', fin);
+    setTimeout(fin, 10000);
+    map.triggerRepaint();
+  });
+  function roundRect(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x, y, w, h, r); else ctx.rect(x, y, w, h);
+  }
+
+  async function exportImage(o) {
+    const c = map.getContainer();
+    const w = c.clientWidth, h = c.clientHeight, S = o.scale;
+    const W = Math.round(w * S), H = Math.round(h * S);
+    toast('Preparing the image…');
+    try {
+      await Promise.all([
+        document.fonts.load('300 22px "Comic Neue"'),
+        document.fonts.load('700 12px "Comic Neue"'),
+        document.fonts.load('italic 400 12px "Comic Neue"')
+      ]);
+    } catch (err) { /* system fonts are fine */ }
+
+    const out = document.createElement('canvas');
+    out.width = W; out.height = H;
+    const ctx = out.getContext('2d');
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, W, H);
+
+    // basemap, rendered at the export resolution
+    if (o.basemap) {
+      const prev = map.getPixelRatio ? map.getPixelRatio() : null;
+      try {
+        if (map.setPixelRatio && prev !== S) map.setPixelRatio(S);
+        await waitIdle();
+        ctx.drawImage(map.getCanvas(), 0, 0, W, H);
+      } catch (err) {
+        toast('The basemap could not be copied, so the image has a plain background.');
+      } finally {
+        if (map.setPixelRatio && prev != null && prev !== S) map.setPixelRatio(prev);
+      }
+      if (veilAlpha() > 0) {
+        ctx.fillStyle = `rgba(${VEIL_COLOUR}, ${veilAlpha()})`;
+        ctx.fillRect(0, 0, W, H);
+      }
+    }
+
+    // routes (vector SVG scaled up, so lines stay crisp)
+    const routes = await loadSvg(svgDocument().svg).catch(() => null);
+    if (routes) ctx.drawImage(routes, 0, 0, W, H);
+
+    const m = 16;
+    const setFont = (weight, size, family) => { ctx.font = `${weight} ${size * S}px ${family}`; };
+    const HAND = '"Comic Neue", "Comic Sans MS", cursive, sans-serif';
+    const DISPLAY = HAND, BODY = HAND, MONO = HAND;
+    // note card: white, thin ink border, offset pencil shadow
+    const card = (x, y, cw, ch) => {
+      ctx.fillStyle = 'rgba(0,0,0,.1)';
+      roundRect(ctx, x + 4 * S, y + 4 * S, cw, ch, 6 * S); ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      roundRect(ctx, x, y, cw, ch, 6 * S); ctx.fill();
+      ctx.strokeStyle = '#555555'; ctx.lineWidth = S;
+      roundRect(ctx, x, y, cw, ch, 6 * S); ctx.stroke();
+    };
+
+    // title block
+    if (o.title) {
+      const total = state.routes.reduce((sum, r) => sum + metrics(r).L, 0);
+      const date = new Date().toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+      const sub = `${date} · ${state.routes.length} route${state.routes.length > 1 ? 's' : ''} · ${km(total)} km`;
+      setFont(300, 24, DISPLAY);
+      const tw = ctx.measureText(o.title).width;
+      setFont('italic 400', 13, BODY);
+      const sw = ctx.measureText(sub).width;
+      const bw = Math.min(W - 2 * m * S, Math.max(tw, sw) + 28 * S), bh = 68 * S;
+      card(m * S, m * S, bw, bh);
+      ctx.fillStyle = '#000000';
+      setFont(300, 24, DISPLAY);
+      ctx.fillText(o.title, (m + 14) * S, (m + 33) * S, bw - 28 * S);
+      ctx.fillStyle = '#6C757D';
+      setFont('italic 400', 13, BODY);
+      ctx.fillText(sub, (m + 14) * S, (m + 54) * S, bw - 28 * S);
+    }
+
+    // legend (only the feelings used on the map)
+    const feelings = o.legend ? usedFeelings() : [];
+    if (feelings.length) {
+      const row = 22, sample = 56, pad = 12;
+      setFont(700, 13, BODY);
+      const lw = Math.max(...feelings.map((f) => ctx.measureText(LABEL[f]).width / S));
+      const bw = pad * 2 + sample + 10 + lw, bh = pad + 18 + feelings.length * row + 6;
+      const bx = m, by = h - m - 26 - bh;
+      card(bx * S, by * S, bw * S, bh * S);
+      ctx.fillStyle = '#505050';
+      setFont(700, 13, MONO);
+      ctx.fillText('Feelings', (bx + pad) * S, (by + pad + 9) * S);
+      let lines = '';
+      feelings.forEach((f, i) => {
+        const y = by + pad + 18 + i * row + row / 2;
+        lines += E.renderPoints([[bx + pad, y], [bx + pad + sample, y]], f, lineOpts(f, null));
+        ctx.fillStyle = f === 'neutral' ? '#6C757D' : E.EMOTIONS[f].hex;
+        setFont(700, 13, BODY);
+        ctx.fillText(LABEL[f], (bx + pad + sample + 10) * S, (y + 4) * S);
+      });
+      const legendImg = await loadSvg(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${lines}</svg>`).catch(() => null);
+      if (legendImg) ctx.drawImage(legendImg, 0, 0, W, H);
+    }
+
+    // attribution
+    setFont(400, 11, BODY);
+    const attrib = document.querySelector('.maplibregl-ctrl-attrib-inner');
+    const credit = o.basemap ? ((attrib ? attrib.textContent : '').replace(/\s+/g, ' ').trim() || '© OpenStreetMap contributors') : 'Affect Routes';
+    const cw = ctx.measureText(credit).width;
+    ctx.fillStyle = 'rgba(255,255,255,.85)';
+    ctx.fillRect(W - cw - 12 * S, H - 20 * S, cw + 12 * S, 20 * S);
+    ctx.fillStyle = '#333333';
+    ctx.fillText(credit, W - cw - 6 * S, H - 6 * S);
+
+    const type = o.format === 'jpeg' ? 'image/jpeg' : 'image/png';
+    try {
+      out.toBlob((blob) => {
+        if (!blob) { toast('The image could not be created. Try a lower resolution.'); return; }
+        download(`affect-routes-${stamp()}.${o.format === 'jpeg' ? 'jpg' : 'png'}`, blob);
+        toast(`Image exported (${W} × ${H} px).`);
+      }, type, 0.92);
+    } catch (err) {
+      toast('The browser blocked reading the map tiles. Try Export SVG instead.');
+    }
+  }
+
+  // ---------------------------------------------------------------- toast
+  let toastTimer = 0;
+  function toast(msg) {
+    const t = $('toast');
+    t.textContent = msg;
+    t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { t.hidden = true; }, 4200);
+  }
+
+  init();
+})();

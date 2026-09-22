@@ -1,0 +1,52 @@
+{
+  "version": 8,
+  "name": "Affect Routes · basemap.at grey (raster)",
+  "metadata": {
+    "maputnik:renderer": "mlgljs",
+    "description": "Keyless raster alternative: basemap.at grey map of Austria (CC BY 4.0), toned down. To use it, rename this file to style.json."
+  },
+  "center": [
+    16.372,
+    48.198
+  ],
+  "zoom": 13.2,
+  "sources": {
+    "basemap-at-grau": {
+      "type": "raster",
+      "tiles": [
+        "https://mapsneu.wien.gv.at/basemap/bmapgrau/normal/google3857/{z}/{y}/{x}.png"
+      ],
+      "tileSize": 256,
+      "minzoom": 0,
+      "maxzoom": 19,
+      "bounds": [
+        8.78,
+        46.35,
+        17.3,
+        49.1
+      ],
+      "attribution": "Datenquelle: <a href=\"https://basemap.at\" target=\"_blank\">basemap.at</a> (CC BY 4.0)"
+    }
+  },
+  "layers": [
+    {
+      "id": "paper",
+      "type": "background",
+      "paint": {
+        "background-color": "#F5F5F3"
+      }
+    },
+    {
+      "id": "base",
+      "type": "raster",
+      "source": "basemap-at-grau",
+      "paint": {
+        "raster-opacity": 0.7,
+        "raster-contrast": -0.25,
+        "raster-brightness-min": 0.1,
+        "raster-saturation": -1,
+        "raster-fade-duration": 150
+      }
+    }
+  ]
+}

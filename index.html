@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Affect Routes</title>
+  <meta name="description" content="Draw delivery routes on a map of Vienna and mark how each stretch felt.">
+  <link rel="stylesheet" href="vendor/maplibre-gl.css">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="panel" id="panel" aria-label="Tools">
+      <header class="brand">
+        <svg viewBox="0 0 42 42" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M6.5 34.2c3.6-2.7 2.2-7.9 7.4-9.1 4.6-1 6.2 2.9 10.3-.9 3.3-3.1 1.1-8.4 5.3-11.2 1.9-1.3 3.4-1.2 4.9-1.6" stroke-dasharray="0.1 0" />
+          <path d="M15.2 22.9c.9 1.2 2.1 1.9 3.3 2.4" stroke-width="1.1" opacity=".6"/>
+          <circle cx="6.2" cy="34.6" r="2.3"/>
+          <path d="M34.6 12.2c-.3-3.5 1.5-6.4 3.4-6.2 2 .2 2.9 2.9 1.2 5.4-1 1.5-2.4 2.6-3.7 3.8-.5-1-.8-2-.9-3z"/>
+          <circle cx="37.6" cy="8.4" r=".7" fill="currentColor"/>
+        </svg>
+        <div>
+          <h1>Affect Routes – Wien</h1>
+          <p>Draw a delivery route, then mark how each stretch felt.</p>
+        </div>
+      </header>
+
+      <section class="block" aria-labelledby="h-tool">
+        <h2 id="h-tool">Tool</h2>
+        <div class="seg seg-4" id="modes" role="group" aria-label="Tool">
+          <button type="button" id="mode-draw" data-mode="draw" title="Draw a new route">
+            <svg viewBox="0 0 26 22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.2 16.1 16.9 5.2c.6-.6 1.5-.6 2.1 0l1.7 1.8c.6.6.6 1.4 0 2L9.9 19.8l-4.6 1 .9-4.7z"/><path d="M15.1 7.1l3.8 3.9M6.4 16.3l3.3 3.2" stroke-width="1.1"/><path d="M2.3 20.6c1 .1 1.4-.4 2.1-.6" stroke-width="1"/></svg>
+            <span>Draw <kbd>D</kbd></span></button>
+          <button type="button" id="mode-paint" data-mode="paint" title="Paint a stretch with a feeling">
+            <svg viewBox="0 0 26 22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21.6 2.6c-2.2 2.6-5.3 5.9-8.1 8.6"/><path d="M13.3 11.1c-2.6-.6-4.8 1.3-4.9 3.8-.1 2-1.9 3.4-4 3.7 3.5 1.6 8.3.9 9.8-2.2.9-1.9.6-4-.9-5.3z"/><path d="M15.4 19.6c1.7-1.2 3.1.9 5.2-.3 1.1-.6 1.7-.2 2.6.2" stroke-width="1.1"/></svg>
+            <span>Paint <kbd>P</kbd></span></button>
+          <button type="button" id="mode-cut" data-mode="cut" title="Remove part of a route">
+            <svg viewBox="0 0 26 22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9.4 8.1c1.1-1.7.3-4.2-1.7-4.6-1.8-.4-3.5 1-3.4 2.9.1 1.8 1.7 3 3.4 2.7.7-.1 1.2-.5 1.7-1z"/><path d="M9.3 13.9c1.1 1.7.3 4.2-1.7 4.6-1.8.4-3.5-1-3.4-2.9.1-1.8 1.7-3 3.4-2.7.7.1 1.2.5 1.7 1z"/><path d="M9.4 8.1 22.3 15.6M9.3 13.9 22.4 6.2"/></svg>
+            <span>Cut <kbd>C</kbd></span></button>
+          <button type="button" id="mode-edit" data-mode="edit" title="Move or delete points">
+            <svg viewBox="0 0 26 22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="13" cy="11" r="2.4"/><path d="M13 2.4v5.9M13 13.7v5.9M4.2 11h6.4M15.4 11h6.4"/><path d="M11.1 4.3 13 2.2l1.9 2.1M11.1 17.7 13 19.8l1.9-2.1M6.2 9.1 4.1 11l2.1 1.9M19.8 9.1l2.1 1.9-2.1 1.9" stroke-width="1.2"/></svg>
+            <span>Edit <kbd>E</kbd></span></button>
+        </div>
+      </section>
+
+      <section class="block" aria-labelledby="h-feel">
+        <h2 id="h-feel">Feeling</h2>
+        <div class="brushes" id="brushes" role="group" aria-label="Feeling to paint with"></div>
+        <details class="variants">
+          <summary>Shapes for disgust and surprise</summary>
+          <label for="variant-disgust">Disgust
+            <select id="variant-disgust">
+              <option value="recoil">Recoil waves</option>
+              <option value="retch">Retch</option>
+              <option value="loops">Recoil loops</option>
+            </select>
+          </label>
+          <label for="variant-surprise">Surprise
+            <select id="variant-surprise">
+              <option value="startle">Startle spike</option>
+              <option value="gasp">Gasp loop</option>
+              <option value="jolt">Jolt</option>
+            </select>
+          </label>
+        </details>
+      </section>
+
+      <section class="block" aria-labelledby="h-routes">
+        <div class="block-head">
+          <h2 id="h-routes">Routes</h2>
+          <button type="button" class="btn-small" id="new-route">New route</button>
+        </div>
+        <p class="empty" id="routes-empty">No routes yet. Choose Draw and click on the map.</p>
+        <ol class="routes" id="routes"></ol>
+      </section>
+
+      <section class="block" id="segments-block" aria-labelledby="h-segs" hidden>
+        <h2 id="h-segs">Stretches</h2>
+        <ol class="segments" id="segments"></ol>
+      </section>
+
+      <section class="block" aria-labelledby="h-view">
+        <h2 id="h-view">View</h2>
+        <div class="row">
+          <span class="label">Motion</span>
+          <div class="seg" id="motion" role="group" aria-label="Motion">
+            <button type="button" id="motion-on" data-v="on">Animated</button>
+            <button type="button" id="motion-off" data-v="off">Static</button>
+          </div>
+        </div>
+        <label class="row" for="scale">
+          <span class="label">Line scale</span>
+          <input type="range" id="scale" min="0.6" max="2.4" step="0.1" value="1.4">
+          <output id="scale-out" for="scale">1.4×</output>
+        </label>
+        <label class="row" for="basemap">
+          <span class="label">Basemap</span>
+          <input type="range" id="basemap" min="0" max="100" step="5" value="100">
+          <output id="basemap-out" for="basemap">100%</output>
+        </label>
+      </section>
+
+      <section class="block" aria-labelledby="h-data">
+        <h2 id="h-data">Data</h2>
+        <div class="buttons">
+          <button type="button" class="btn-small" id="export-geojson">Export GeoJSON</button>
+          <label class="btn-small file" for="import-geojson">Import GeoJSON</label>
+          <input type="file" id="import-geojson" accept=".geojson,.json,application/geo+json,application/json" hidden>
+          <button type="button" class="btn-small primary" id="export-image">Export image…</button>
+          <button type="button" class="btn-small" id="export-svg">Export SVG (lines)</button>
+          <button type="button" class="btn-small" id="undo">Undo <kbd>Ctrl Z</kbd></button>
+          <button type="button" class="btn-small danger" id="delete-all">Delete all routes</button>
+        </div>
+        <p class="note">Routes are saved in this browser automatically. Export GeoJSON to keep or share them.</p>
+      </section>
+    </aside>
+
+    <main class="map-wrap">
+      <div id="map" aria-label="Map of Vienna"></div>
+      <div class="hint" id="hint" role="status" aria-live="polite">
+        <span id="hint-text"></span>
+        <span class="hint-actions" id="hint-actions"></span>
+      </div>
+      <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+    </main>
+  </div>
+
+  <dialog class="dialog" id="export-dialog" aria-labelledby="exp-h">
+    <form method="dialog" id="export-form">
+      <h2 id="exp-h">Export image</h2>
+      <p class="note">Saves the current map view with your routes.</p>
+      <label for="exp-title"><span>Title <span class="opt">(optional)</span></span>
+        <input type="text" id="exp-title" maxlength="80" autocomplete="off" placeholder="e.g. Favoriten, lunch shift">
+      </label>
+      <label class="check" for="exp-legend"><input type="checkbox" id="exp-legend" checked> Legend of the feelings used</label>
+      <label class="check" for="exp-basemap"><input type="checkbox" id="exp-basemap" checked> Basemap</label>
+      <div class="two">
+        <label for="exp-scale">Resolution
+          <select id="exp-scale">
+            <option value="1">1× screen</option>
+            <option value="2" selected>2× sharp</option>
+            <option value="3">3× print</option>
+          </select>
+        </label>
+        <label for="exp-format">Format
+          <select id="exp-format">
+            <option value="png">PNG</option>
+            <option value="jpeg">JPEG</option>
+          </select>
+        </label>
+      </div>
+      <p class="note mono" id="exp-size"></p>
+      <div class="dialog-actions">
+        <button type="submit" class="btn-small" value="cancel" formnovalidate>Cancel</button>
+        <button type="submit" class="btn-small primary" value="export" id="exp-go">Download image</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="vendor/maplibre-gl.js"></script>
+  <script src="style-fallback.js"></script>
+  <script src="emotion-lines.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
