@@ -35,6 +35,7 @@
     disgust:   { label: 'Disgust',   hex: '#7C7F1E' },
     anger:     { label: 'Anger',     hex: '#D1352B' },
     surprise:  { label: 'Surprise',  hex: '#0E9AA7' },
+    tired:     { label: 'Tired',     hex: '#9B8B6B' },
     neutral:   { label: 'Neutral',   hex: '#7D857F' }
   };
 
@@ -215,6 +216,20 @@
       q.push(local(G, G.L, 0, 1));
       const p = t == null ? 0.5 : 0.5 - 0.5 * Math.cos(2 * Math.PI * t / 1.8);
       return [stroke(poly(q), 1.6 * k * (0.8 + 0.5 * p), { opacity: 0.7 + 0.3 * p })];
+    },
+
+    // Slow, heavy bilateral sway with noise-modulated amplitude — the line barely
+    // keeps its rhythm, drooping through long, unhurried oscillations.
+    tired(G, k, t, env) {
+      const lam = 26 * k, A = 3.2 * k;
+      const ph = t == null ? 0 : t * 5 * k;
+      const q = [];
+      for (let s = 0; s <= G.L; s += 0.7) {
+        const sag = 0.3 + 0.7 * (noise(s / (lam * 2.3), 17) * 0.5 + 0.5);
+        const v = G.up * A * sag * Math.sin(2 * Math.PI * (s - ph) / lam) * env(s);
+        q.push(local(G, s, v, 1));
+      }
+      return [stroke(poly(q), 2.3 * k, { opacity: 0.78 })];
     },
 
     // ===== Disgust variants =====
