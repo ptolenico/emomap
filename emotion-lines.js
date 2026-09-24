@@ -1,6 +1,6 @@
 /*!
- * EmotionLines — path-following line symbols for the six basic emotions
- * (happiness, sadness, fear, disgust, anger, surprise) plus a neutral line.
+ * EmotionLines — path-following line symbols for the basic emotions
+ * (happiness, sadness, fear, anger, tired) plus neutral.
  *
  * Turns any SVG <path> (e.g. a relation edge in a web map) into an emotion
  * line. Works static (print/export) or animated (web).
@@ -12,12 +12,6 @@
  *   sym.detach();                   // restore the original path
  *   EmotionLines.toSVG(pathEl, 'sadness')  // static SVG markup, hex colours
  *   EmotionLines.renderPoints([[x, y], …], 'anger', { scale, time })  // from screen points
- *
- * Disgust and surprise have shape variants (single stroke, no added marks):
- *   disgust:  'recoil' (default) · 'retch' · 'loops'
- *   surprise: 'startle' (default) · 'gasp' · 'jolt'
- *   EmotionLines.setVariant('surprise', 'gasp');         // change the default
- *   EmotionLines.attach(p, 'disgust', { variant: 'retch' }); // per line
  *
  * Route-safe: every pattern stays within about ±4 px of the route at scale 1
  * (spikes ±6.5) and always moves forward, so the route geometry stays readable.
@@ -32,10 +26,8 @@
     happiness: { label: 'Happiness', hex: '#D99A00' },
     sadness:   { label: 'Sadness',   hex: '#4A6A8C' },
     fear:      { label: 'Fear',      hex: '#4E3B78' },
-    disgust:   { label: 'Disgust',   hex: '#7C7F1E' },
     anger:     { label: 'Anger',     hex: '#D1352B' },
-    surprise:  { label: 'Surprise',  hex: '#0E9AA7' },
-    tired:     { label: 'Tired',     hex: '#9B8B6B' },
+    tired:     { label: 'Tired',     hex: '#7B5030' },
     neutral:   { label: 'Neutral',   hex: '#7D857F' }
   };
 
@@ -192,18 +184,15 @@
       return [stroke(poly(q), 1.4 * k)];
     },
 
-    // Tight, heavy, sharp zigzag of uneven teeth. Motion: shaking.
+    // Tight, sharp zigzag of even teeth. Motion: shaking.
     anger(G, k, t, env) {
       const frame = t == null ? -1 : Math.floor(t * 22);
+      const step = 6 * k, A = 4 * k;
       const q = [local(G, 0, 0, 1)];
-      let s = 0, i = 0;
-      while (true) {
-        s += (4.5 + 3 * hash(i, 41)) * k;
-        if (s >= G.L - 1.5 * k) break;
+      let i = 0;
+      for (let s = step * 0.5; s < G.L - step * 0.3; s += step, i++) {
         const shake = frame < 0 ? 0 : (hash(i, frame + 100) * 2 - 1) * 0.35;
-        const A = (2.6 + 1.8 * hash(i, 43)) * k * (1 + shake) * env(s);
-        q.push(local(G, s, (i % 2 ? 1 : -1) * A, 1));
-        i++;
+        q.push(local(G, s, (i % 2 ? 1 : -1) * A * (1 + shake) * env(s), 1));
       }
       q.push(local(G, G.L, 0, 1));
       return [stroke(poly(q), 2.2 * k, { 'stroke-linejoin': 'miter', 'stroke-miterlimit': 10, 'stroke-linecap': 'butt' })];
@@ -232,157 +221,12 @@
       return [stroke(poly(q), 2.3 * k, { opacity: 0.78 })];
     },
 
-    // ===== Disgust variants =====
-
-    // Recoil waves: small crests that lean back toward the start, never folding over.
-    'disgust:recoil'(G, k, t, env) {
-      const lam = 11 * k, tt = t == null ? 0 : t;
-      const pts = [];
-      for (let tau = 0; tau <= G.L; tau += 0.4) {
-        const e = env(tau);
-        const h = k * (3 + 0.9 * noise(tau / lam * 1.3, 61)) * e;
-        const c = 0.9 * lam / (2 * Math.PI) * e;
-        const th = 2 * Math.PI * (tau + tt * 5 * k) / lam;
-        pts.push(local(G, tau - c * Math.sin(th), h * Math.sin(th), 1));
-      }
-      return [stroke(poly(pts), 1.7 * k)];
-    },
-
-    // Retch: calm stretches seized by short, cramped spasms.
-    'disgust:retch'(G, k, t, env) {
-      const ev = events(G, 36 * k, 10 * k, 71), W = 22 * k, lc = 3.6 * k, A = 3.4 * k;
-      const pts = [];
-      for (let tau = 0; tau <= G.L; tau += 0.4) {
-        let v = 0;
-        ev.forEach((e, i) => {
-          const x = tau - e;
-          if (x < -W / 2 || x > W / 2) return;
-          const bell = Math.pow(Math.cos(Math.PI * x / W), 2);
-          let amp = 1;
-          if (t != null) {
-            const c = (t / 1.7 + hash(i, 72)) % 1;
-            amp = 0.3 + 0.9 * Math.exp(-c * 5) + 0.1 * Math.sin(t * 23 + i);
-          }
-          v += A * amp * bell * Math.sin(2 * Math.PI * x / lc) * (0.85 + 0.3 * hash(i, 73));
-        });
-        pts.push(local(G, tau, v * env(tau), 1));
-      }
-      return [stroke(poly(pts), 1.5 * k)];
-    },
-
-    // Recoil loops: tiny knots centred on the route.
-    'disgust:loops'(G, k, t, env) {
-      const lam = 8 * k, r = lam / (2 * Math.PI), tt = t == null ? 0 : t;
-      const pts = [];
-      for (let tau = 0; tau <= G.L; tau += 0.3) {
-        const e = env(tau);
-        const d = r * (1.7 + 0.5 * noise(tau / lam * 0.9, 81)) * e;
-        const th = 2 * Math.PI * (tau + tt * 4 * k) / lam;
-        pts.push(local(G, tau - d * Math.sin(th), 1.1 * d * Math.cos(th), 1));
-      }
-      return [stroke(poly(pts), 1.4 * k)];
-    },
-
-    // ===== Surprise variants =====
-
-    // Startle: a flat line with a short needle spike that rings out.
-    'surprise:startle'(G, k, t, env) {
-      const ev = events(G, 40 * k, 0, 0), H = 6.5 * k, rise = 1.2 * k, per = 4.5 * k, dec = 4 * k;
-      const taus = [];
-      for (let tau = 0; tau <= G.L; tau += 0.4) taus.push(tau);
-      ev.forEach((e) => taus.push(e, e - rise));
-      taus.sort((a, b) => a - b);
-      const pts = taus.map((tau) => {
-        let v = 0;
-        ev.forEach((e, i) => {
-          const x = tau - e;
-          if (x < -rise || x > 5 * dec) return;
-          let amp = 1;
-          if (t != null) {
-            const c = (t / 2.8 + i * 0.37) % 1;
-            amp = c < 0.04 ? c / 0.04 : 0.1 + 0.9 * Math.exp(-(c - 0.04) * 4);
-          }
-          v += x < 0 ? H * amp * (1 + x / rise)
-            : H * amp * Math.exp(-x / dec) * Math.cos(2 * Math.PI * x / per) * (x < per / 4 ? 1 : 0.55);
-        });
-        return local(G, tau, G.up * v * env(tau), 1);
-      });
-      return [stroke(poly(pts), 1.5 * k, { 'stroke-linejoin': 'miter', 'stroke-miterlimit': 14 })];
-    },
-
-    // Gasp: a calm line that opens into a small O threaded on the route.
-    'surprise:gasp'(G, k, t, env) {
-      const ev = events(G, 40 * k, 0, 0), R0 = 3.6 * k;
-      let d = '', from = 0;
-      const arcs = [];
-      ev.forEach((e, i) => {
-        let sc = 1;
-        if (t != null) {
-          const c = (t / 2.6 + i * 0.37) % 1;
-          if (c < 0.08) sc = 0.25 + 1.05 * smooth(0, 0.08, c);
-          else if (c < 0.2) sc = 1.3 - 0.3 * smooth(0.08, 0.2, c);
-          else if (c > 0.7) sc = 1 - 0.75 * smooth(0.7, 1, c);
-        }
-        const R = R0 * sc * env(e);
-        const line = [];
-        for (let s = from; s < e - R; s += 0.6) line.push(local(G, s, 0, 1));
-        const top = [], bot = [];
-        for (let a = 0; a <= Math.PI + 1e-6; a += Math.PI / 24) {
-          top.push(local(G, e - R * Math.cos(a), R * 1.15 * Math.sin(a), 1));
-          bot.push(local(G, e - R * Math.cos(a), -R * 1.15 * Math.sin(a), 1));
-        }
-        d += poly(line.concat(top));
-        arcs.push(poly(bot));
-        from = e + R;
-      });
-      const tail = [];
-      for (let s = from; s <= G.L; s += 0.6) tail.push(local(G, s, 0, 1));
-      tail.push(local(G, G.L, 0, 1));
-      d += poly(tail) + arcs.join('');
-      return [stroke(d, 1.5 * k)];
-    },
-
-    // Jolt: the line snaps a step to one side, then eases back onto the route.
-    'surprise:jolt'(G, k, t, env) {
-      const ev = events(G, 40 * k, 0, 0), J = 4.5 * k, snap = 0.5 * k, back = 18 * k;
-      const taus = [];
-      for (let tau = 0; tau <= G.L; tau += 0.4) taus.push(tau);
-      ev.forEach((e) => taus.push(e, e + snap));
-      taus.sort((a, b) => a - b);
-      const pts = taus.map((tau) => {
-        let v = 0;
-        ev.forEach((e, i) => {
-          const x = tau - e;
-          if (x < 0 || x > back) return;
-          let amp = 1;
-          if (t != null) {
-            const c = (t / 2.4 + i * 0.37) % 1;
-            amp = c < 0.03 ? c / 0.03 : 1 - 0.85 * smooth(0.03, 1, c);
-          }
-          const u = Math.max(0, (x - snap) / (back - snap));
-          v += J * amp * (x < snap ? x / snap : Math.pow(1 - u, 2.2));
-        });
-        return local(G, tau, G.up * v * env(tau), 1);
-      });
-      return [stroke(poly(pts), 1.5 * k, { 'stroke-linecap': 'butt', 'stroke-linejoin': 'miter', 'stroke-miterlimit': 14 })];
-    }
   };
 
-  // Default shape for each emotion that has variants.
-  const VARIANTS = {
-    disgust: { current: 'recoil', options: ['recoil', 'retch', 'loops'] },
-    surprise: { current: 'startle', options: ['startle', 'gasp', 'jolt'] }
-  };
-  function resolve(emotion, variant) {
-    if (R[emotion]) return R[emotion];
-    const v = variant || (VARIANTS[emotion] && VARIANTS[emotion].current);
-    return R[emotion + ':' + v];
-  }
-
-  function build(G, emotion, k, t, variant) {
+  function build(G, emotion, k, t) {
     const E = 8 * k;
     const env = (s) => smooth(0, E, s) * smooth(0, E, G.L - s);
-    return resolve(emotion, variant)(G, k, t, env);
+    return R[emotion](G, k, t, env);
   }
 
   function colourFor(emotion, el) {
@@ -416,15 +260,14 @@
     const prev = pathEl.style.visibility;
     pathEl.style.visibility = 'hidden';
     const sym = {
-      path: pathEl, g, emotion, variant: opts.variant || null, scale: opts.scale || 1, G: sample(pathEl),
+      path: pathEl, g, emotion, scale: opts.scale || 1, G: sample(pathEl),
       draw(t) {
         g.dataset.emotion = this.emotion;
         g.style.color = `var(--${this.emotion}, ${EMOTIONS[this.emotion].hex})`;
-        g.innerHTML = toMarkup(build(this.G, this.emotion, this.scale, t, this.variant), 'currentColor');
+        g.innerHTML = toMarkup(build(this.G, this.emotion, this.scale, t), 'currentColor');
       },
       set(o) {
         if (o.emotion) this.emotion = o.emotion;
-        if ('variant' in o) this.variant = o.variant;
         if (o.scale) this.scale = o.scale;
         if (o.resample) this.G = sample(pathEl);
         this.draw(playing ? clock : null);
@@ -455,28 +298,23 @@
 
   function toSVG(pathEl, emotion, opts) {
     opts = opts || {};
-    const items = build(sample(pathEl), emotion, opts.scale || 1, opts.time == null ? null : opts.time, opts.variant);
-    return `<g id="${emotion}${opts.variant ? '-' + opts.variant : ''}">${toMarkup(items, opts.colour || EMOTIONS[emotion].hex)}</g>`;
+    const items = build(sample(pathEl), emotion, opts.scale || 1, opts.time == null ? null : opts.time);
+    return `<g id="${emotion}">${toMarkup(items, opts.colour || EMOTIONS[emotion].hex)}</g>`;
   }
 
   // Markup for a polyline of screen points, e.g. a projected map route.
-  //   EmotionLines.renderPoints([[x, y], ...], 'fear', { scale, time, variant, colour })
+  //   EmotionLines.renderPoints([[x, y], ...], 'fear', { scale, time, colour })
   // time: seconds for animation, or null/undefined for the static form.
   function renderPoints(points, emotion, opts) {
     opts = opts || {};
     const G = sampleFromPoints(points);
     if (!G) return '';
-    const items = build(G, emotion, opts.scale || 1, opts.time == null ? null : opts.time, opts.variant);
+    const items = build(G, emotion, opts.scale || 1, opts.time == null ? null : opts.time);
     return toMarkup(items, opts.colour || EMOTIONS[emotion].hex);
   }
 
   global.EmotionLines = {
-    EMOTIONS, VARIANTS, attach, play, pause, toSVG, renderPoints,
-    // choose the default shape for disgust or surprise, e.g. setVariant('surprise', 'gasp')
-    setVariant(emotion, variant) {
-      VARIANTS[emotion].current = variant;
-      live.forEach((s) => { if (s.emotion === emotion && !s.variant) s.draw(playing ? clock : null); });
-    },
+    EMOTIONS, attach, play, pause, toSVG, renderPoints,
     get playing() { return playing; },
     redrawAll() { live.forEach((s) => s.draw(playing ? clock : null)); }
   };

@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Affect Routes</title>
   <meta name="description" content="Draw delivery routes on a map of Vienna and mark how each stretch felt.">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="stylesheet" href="vendor/maplibre-gl.css">
   <link rel="stylesheet" href="app.css">
 </head>
@@ -13,14 +14,16 @@
     <aside class="panel" id="panel" aria-label="Tools">
       <header class="brand">
         <svg viewBox="0 0 42 42" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M6.5 34.2c3.6-2.7 2.2-7.9 7.4-9.1 4.6-1 6.2 2.9 10.3-.9 3.3-3.1 1.1-8.4 5.3-11.2 1.9-1.3 3.4-1.2 4.9-1.6" stroke-dasharray="0.1 0" />
-          <path d="M15.2 22.9c.9 1.2 2.1 1.9 3.3 2.4" stroke-width="1.1" opacity=".6"/>
-          <circle cx="6.2" cy="34.6" r="2.3"/>
-          <path d="M34.6 12.2c-.3-3.5 1.5-6.4 3.4-6.2 2 .2 2.9 2.9 1.2 5.4-1 1.5-2.4 2.6-3.7 3.8-.5-1-.8-2-.9-3z"/>
-          <circle cx="37.6" cy="8.4" r=".7" fill="currentColor"/>
+          <circle cx="10" cy="28" r="8"/>
+          <circle cx="32" cy="28" r="8"/>
+          <path d="M10 28 L21 28 L19 17 L10 28"/>
+          <path d="M21 28 L30 23"/>
+          <path d="M19 17 L30 18 L30 23 L32 28"/>
+          <path d="M14 16 L20 16"/>
+          <path d="M30 18 L30 14 M28 14 L32 14"/>
         </svg>
         <div>
-          <h1>Affect Routes – Wien</h1>
+          <h1>Mapping affect in delivery driving</h1>
           <p>Draw a delivery route, then mark how each stretch felt.</p>
         </div>
       </header>
@@ -46,23 +49,19 @@
       <section class="block" aria-labelledby="h-feel">
         <h2 id="h-feel">Feeling</h2>
         <div class="brushes" id="brushes" role="group" aria-label="Feeling to paint with"></div>
-        <details class="variants">
-          <summary>Shapes for disgust and surprise</summary>
-          <label for="variant-disgust">Disgust
-            <select id="variant-disgust">
-              <option value="recoil">Recoil waves</option>
-              <option value="retch">Retch</option>
-              <option value="loops">Recoil loops</option>
-            </select>
-          </label>
-          <label for="variant-surprise">Surprise
-            <select id="variant-surprise">
-              <option value="startle">Startle spike</option>
-              <option value="gasp">Gasp loop</option>
-              <option value="jolt">Jolt</option>
-            </select>
-          </label>
-        </details>
+      </section>
+
+      <section class="block" aria-labelledby="h-detour">
+        <h2 id="h-detour">Detours</h2>
+        <button type="button" class="detour-btn" id="mode-detour" data-mode="detour" aria-pressed="false">
+          <svg viewBox="0 0 96 20" aria-hidden="true">
+            <path d="M3 10 L93 10" stroke="#B0B0B0" stroke-width="1.5" stroke-linecap="round"/>
+            <path d="M26 10 L68 10" stroke="#E07820" stroke-opacity="0.35" stroke-width="7" stroke-linecap="round"/>
+            <path d="M31 17 L26 17 L26 3 L31 3" fill="none" stroke="#E07820" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M63 3 L68 3 L68 17 L63 17" fill="none" stroke="#E07820" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span class="name">Mark detour</span>
+        </button>
       </section>
 
       <section class="block" aria-labelledby="h-pins">
@@ -79,35 +78,20 @@
         <ol class="routes" id="routes"></ol>
       </section>
 
-      <section class="block" id="segments-block" aria-labelledby="h-segs" hidden>
-        <h2 id="h-segs">Stretches</h2>
-        <ol class="segments" id="segments"></ol>
-      </section>
-
-      <section class="block" aria-labelledby="h-view">
-        <h2 id="h-view">View</h2>
-        <div class="row">
-          <span class="label">Motion</span>
-          <div class="seg" id="motion" role="group" aria-label="Motion">
-            <button type="button" id="motion-on" data-v="on">Animated</button>
-            <button type="button" id="motion-off" data-v="off">Static</button>
-          </div>
+      <section class="block" aria-labelledby="h-gallery">
+        <div class="block-head">
+          <h2 id="h-gallery">Gallery</h2>
+          <button type="button" class="btn-small" id="gallery-refresh">Refresh</button>
         </div>
-        <label class="row" for="scale">
-          <span class="label">Line scale</span>
-          <input type="range" id="scale" min="0.6" max="2.4" step="0.1" value="1.4">
-          <output id="scale-out" for="scale">1.4×</output>
-        </label>
-        <label class="row" for="basemap">
-          <span class="label">Basemap</span>
-          <input type="range" id="basemap" min="0" max="100" step="5" value="100">
-          <output id="basemap-out" for="basemap">100%</output>
-        </label>
+        <p class="empty" id="gallery-empty">Loading…</p>
+        <ol class="gallery-list" id="gallery-list"></ol>
       </section>
 
       <section class="block" aria-labelledby="h-data">
         <h2 id="h-data">Data</h2>
         <div class="buttons">
+          <button type="button" class="btn-small primary" id="submit-to-gallery">Submit to gallery…</button>
+          <button type="button" class="btn-small" id="share-routes">Share routes…</button>
           <button type="button" class="btn-small" id="export-geojson">Export GeoJSON</button>
           <label class="btn-small file" for="import-geojson">Import GeoJSON</label>
           <input type="file" id="import-geojson" accept=".geojson,.json,application/geo+json,application/json" hidden>
@@ -118,6 +102,12 @@
         </div>
         <p class="note">Routes are saved in this browser automatically. Export GeoJSON to keep or share them.</p>
       </section>
+      <footer class="credits">
+        <span class="credits-label">Created by</span>
+        <p>Nicolás Martínez Heredia</p>
+        <p>Emilia M. Bruck</p>
+        <p>Fabio Hofer</p>
+      </footer>
     </aside>
 
     <main class="map-wrap">
@@ -158,6 +148,63 @@
       <div class="dialog-actions">
         <button type="submit" class="btn-small" value="cancel" formnovalidate>Cancel</button>
         <button type="submit" class="btn-small primary" value="export" id="exp-go">Download image</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="dialog" id="submit-dialog" aria-labelledby="submit-h">
+    <form method="dialog">
+      <h2 id="submit-h">Submit to gallery</h2>
+      <p class="note" id="submit-info"></p>
+      <label for="submit-name"><span>Name</span>
+        <input type="text" id="submit-name" maxlength="80" autocomplete="off" placeholder="e.g. Favoriten, Tuesday shift">
+      </label>
+      <p class="note" id="submit-status"></p>
+      <div class="dialog-actions">
+        <button type="submit" class="btn-small" value="cancel" formnovalidate>Cancel</button>
+        <button type="button" class="btn-small primary" id="submit-go">Submit</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="dialog" id="submit-done-dialog" aria-labelledby="submit-done-h">
+    <form method="dialog">
+      <h2 id="submit-done-h">Submitted!</h2>
+      <p class="note">Your routes are now visible in the gallery to everyone who visits the site.</p>
+      <div class="dialog-actions">
+        <button type="submit" class="btn-small primary" value="ok">OK</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="dialog" id="share-dialog" aria-labelledby="share-h">
+    <form method="dialog">
+      <h2 id="share-h">Share routes</h2>
+      <p class="note">Anyone with this link can open your routes in the app.</p>
+      <label for="share-name"><span>Name <span class="opt">(optional)</span></span>
+        <input type="text" id="share-name" maxlength="80" autocomplete="off" placeholder="e.g. Favoriten, Tuesday shift">
+      </label>
+      <label for="share-url"><span>Link</span>
+        <input type="text" id="share-url" class="share-url" readonly>
+      </label>
+      <p class="note" id="share-url-note"></p>
+      <div class="dialog-actions">
+        <button type="submit" class="btn-small" value="cancel" formnovalidate>Close</button>
+        <button type="button" class="btn-small primary" id="share-copy-btn">Copy link</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="dialog" id="incoming-dialog" aria-labelledby="incoming-h">
+    <form method="dialog">
+      <h2 id="incoming-h">Shared routes</h2>
+      <p>"<strong><span id="incoming-name"></span></strong>" — <span id="incoming-count"></span></p>
+      <p class="note">Open them alongside your current routes, or replace everything with this share.</p>
+      <input type="hidden" id="incoming-payload">
+      <div class="dialog-actions">
+        <button type="submit" class="btn-small" value="cancel" formnovalidate>Ignore</button>
+        <button type="button" class="btn-small" id="incoming-merge">Add to mine</button>
+        <button type="button" class="btn-small primary" id="incoming-replace">Open</button>
       </div>
     </form>
   </dialog>
