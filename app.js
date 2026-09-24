@@ -54,7 +54,11 @@
       const saved = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
       if (saved && Array.isArray(saved.routes)) {
         state.routes = saved.routes.filter((r) => Array.isArray(r.coords) && r.coords.length >= 2);
-        state.routes.forEach((r) => { if (!r.detours) r.detours = []; if (!r.pins) r.pins = []; });
+        state.routes.forEach((r) => {
+          if (!Array.isArray(r.segs)) r.segs = [];
+          if (!Array.isArray(r.detours)) r.detours = [];
+          if (!Array.isArray(r.pins)) r.pins = [];
+        });
         state.activeId = saved.activeId;
         Object.assign(state.settings, saved.settings || {});
         if (reduceMotion) state.settings.animated = false;
@@ -587,7 +591,9 @@
 
   function loop(now) {
     if (state.settings.animated || needsRender) {
-      overlay.innerHTML = overlayMarkup(state.settings.animated ? now / 1000 : null);
+      try {
+        overlay.innerHTML = overlayMarkup(state.settings.animated ? now / 1000 : null);
+      } catch (e) { /* don't let one bad frame stop the loop forever */ }
       needsRender = false;
     }
     requestAnimationFrame(loop);
