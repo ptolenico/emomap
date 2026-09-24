@@ -1009,9 +1009,15 @@
     $('submit-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submitToGallery(); } });
     $('gallery-refresh').addEventListener('click', loadGallery);
     $('gallery-list').addEventListener('click', (e) => {
+      const del = e.target.closest('[data-del]');
+      if (del) { deleteGalleryEntry(del.dataset.del); return; }
+      if (galleryConfirm) { galleryConfirm = null; renderGallery(); }
       const btn = e.target.closest('.gallery-entry');
       if (btn) openGalleryEntry(btn.dataset.id);
     });
+    $('gallery-manage').addEventListener('click', openManageDialog);
+    $('manage-go').addEventListener('click', unlockGallery);
+    $('manage-password').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); unlockGallery(); } });
     $('share-routes').addEventListener('click', openShareDialog);
     $('share-name').addEventListener('input', generateShareURL);
     $('share-copy-btn').addEventListener('click', () => {
@@ -1054,7 +1060,7 @@
     document.addEventListener('keydown', (e) => {
       const tag = (e.target.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
-      if ($('export-dialog').open || $('share-dialog').open || $('incoming-dialog').open || $('submit-dialog').open) return;
+      if ($('export-dialog').open || $('share-dialog').open || $('incoming-dialog').open || $('submit-dialog').open || $('manage-dialog').open) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); return; }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const key = e.key.toLowerCase();
@@ -1291,12 +1297,86 @@
       return;
     }
     empty.hidden = true;
-    list.innerHTML = [...galleryEntries].reverse().map((e) =>
-      `<li><button type="button" class="gallery-entry" data-id="${esc(e.id)}">
+    list.innerHTML = [...galleryEntries].reverse().map((e) => {
+      const confirming = galleryConfirm === e.id;
+      const del = adminPassword
+        ? `<button type="button" class="route-delete${confirming ? ' confirming' : ''}" data-del="${esc(e.id)}" aria-label="Delete ${esc(e.name)} from the gallery">${confirming ? 'Delete?' : 'Delete'}</button>`
+        : '';
+      return `<li><button type="button" class="gallery-entry" data-id="${esc(e.id)}">
         <span class="gallery-name">${esc(e.name)}</span>
         <span class="gallery-meta">${e.routeCount} route${e.routeCount !== 1 ? 's' : ''} · ${fmtDate(e.submittedAt)}</span>
-      </button></li>`
-    ).join('');
+      </button>${del}</li>`;
+    }).join('');
+  }
+
+  // ------------------------------------------------------ gallery admin
+  let adminPassword = null;  // kept in memory only: reloading the page locks it again
+  let galleryConfirm = null; // id of the entry whose Delete was clicked once
+
+  async function adminRequest(action, body) {
+    const res = await fetch(`${API}?action=${action}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.error) {
+      const err = new Error(data.error || 'Server error ' + res.status);
+      err.status = res.status;
+      throw err;
+    }
+    return data;
+  }
+
+  function setManaging(password) {
+    adminPassword = password;
+    galleryConfirm = null;
+    $('gallery-manage').setAttribute('aria-pressed', String(!!password));
+    $('gallery-manage').textContent = password ? 'Done' : 'Manage';
+    renderGallery();
+  }
+
+  function openManageDialog() {
+    if (adminPassword) { setManaging(null); return; }
+    $('manage-password').value = '';
+    $('manage-status').textContent = '';
+    $('manage-go').disabled = false;
+    $('manage-dialog').showModal();
+    setTimeout(() => $('manage-password').focus(), 50);
+  }
+
+  async function unlockGallery() {
+    const password = $('manage-password').value;
+    if (!password) { $('manage-password').focus(); return; }
+    $('manage-go').disabled = true;
+    $('manage-status').textContent = 'Checking…';
+    try {
+      await adminRequest('check', { password });
+      $('manage-dialog').close();
+      setManaging(password);
+      toast('Gallery unlocked. Delete buttons are shown next to each submission.');
+    } catch (e) {
+      $('manage-status').textContent = e.message;
+      $('manage-go').disabled = false;
+      $('manage-password').select();
+    }
+  }
+
+  async function deleteGalleryEntry(id) {
+    if (galleryConfirm !== id) { galleryConfirm = id; renderGallery(); return; }
+    const entry = galleryEntries.find((e) => e.id === id);
+    galleryConfirm = null;
+    try {
+      await adminRequest('delete', { password: adminPassword, id });
+      galleryEntries = galleryEntries.filter((e) => e.id !== id);
+      renderGallery();
+      toast(`"${entry ? entry.name : 'Submission'}" was deleted from the gallery.`);
+    } catch (e) {
+      if (e.status === 403) setManaging(null);
+      if (e.status === 404) loadGallery();
+      else renderGallery();
+      toast('Could not delete: ' + e.message);
+    }
   }
 
   function openGalleryEntry(id) {

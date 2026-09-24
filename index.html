@@ -81,7 +81,10 @@
       <section class="block" aria-labelledby="h-gallery">
         <div class="block-head">
           <h2 id="h-gallery">Gallery</h2>
-          <button type="button" class="btn-small" id="gallery-refresh">Refresh</button>
+          <div class="block-head-actions">
+            <button type="button" class="btn-small" id="gallery-manage" aria-pressed="false">Manage</button>
+            <button type="button" class="btn-small" id="gallery-refresh">Refresh</button>
+          </div>
         </div>
         <p class="empty" id="gallery-empty">Loading…</p>
         <ol class="gallery-list" id="gallery-list"></ol>
@@ -173,6 +176,21 @@
       <p class="note">Your routes are now visible in the gallery to everyone who visits the site.</p>
       <div class="dialog-actions">
         <button type="submit" class="btn-small primary" value="ok">OK</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="dialog" id="manage-dialog" aria-labelledby="manage-h">
+    <form method="dialog" id="manage-form">
+      <h2 id="manage-h">Manage gallery</h2>
+      <p class="note">Enter the admin password to delete submissions from the gallery.</p>
+      <label for="manage-password"><span>Password</span>
+        <input type="password" id="manage-password" autocomplete="current-password">
+      </label>
+      <p class="note" id="manage-status"></p>
+      <div class="dialog-actions">
+        <button type="submit" class="btn-small" value="cancel" formnovalidate>Cancel</button>
+        <button type="button" class="btn-small primary" id="manage-go">Unlock</button>
       </div>
     </form>
   </dialog>
