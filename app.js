@@ -37,7 +37,7 @@
     cursor: null,          // [x, y] screen position while drawing
     paintStart: null,      // { routeId, f }
     hover: null,           // { routeId, f, x, y }
-    hoverRoute: null,      // id of route being hovered in the panel list
+    hoverRoute: null,      // id of route hovered on the map or in the panel list
     drag: null,            // { routeId, i }
     editingPin: null,      // { routeId, idx } — exchange pin whose text is being edited
     confirmDelete: null,
@@ -282,24 +282,30 @@
   });
   const poly = (pts) => pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join('');
 
+  // The hovered route is drawn last, on top, with everything else dimmed beneath it.
   function routeMarkup(t, forExport) {
+    const hovered = !forExport && byId(ui.hoverRoute);
+    if (!hovered || state.routes.length < 2) return routeLayers(state.routes, t, forExport);
+    const rest = state.routes.filter((r) => r !== hovered);
+    return `<g opacity="0.15">${routeLayers(rest, t, false)}</g>` + routeLayers([hovered], t, false);
+  }
+
+  function routeLayers(routes, t, forExport) {
     const k = state.settings.scale;
     let casing = '', lines = '', detours = '', markers = '', pins = '';
-    for (const r of state.routes) {
+    for (const r of routes) {
       const v = view(r), isActive = r.id === state.activeId && !forExport;
-      const dim = !forExport && ui.hoverRoute && ui.hoverRoute !== r.id;
-      const o = dim ? '<g opacity="0.12">' : '', c = dim ? '</g>' : '';
 
       let rc = `<path d="${poly(v.proj)}" fill="none" stroke="#FFFFFF" stroke-opacity="${isActive ? 0.95 : 0.7}" stroke-width="${(isActive ? 13 : 11) * k}" stroke-linecap="round" stroke-linejoin="round"/>`;
       if (isActive) rc += `<path d="${poly(v.proj)}" fill="none" stroke="#1C211E" stroke-opacity=".18" stroke-width="${13 * k + 2}" stroke-linecap="round" stroke-linejoin="round" style="mix-blend-mode:multiply"/>` +
         `<path d="${poly(v.proj)}" fill="none" stroke="#FFFFFF" stroke-width="${13 * k}" stroke-linecap="round" stroke-linejoin="round"/>`;
-      casing += o + rc + c;
+      casing += rc;
 
       let rl = '';
       for (const p of v.pieces) rl += `<g data-e="${p.e}">${E.renderPoints(p.pts, p.e, lineOpts(p.e, t))}</g>`;
-      lines += o + rl + c;
+      lines += rl;
 
-      detours += o + detourMarkup(r) + c;
+      detours += detourMarkup(r);
 
       // Start marker: filled circle; end marker: hollow square
       const first = v.proj[0], last = v.proj[v.proj.length - 1];
@@ -307,9 +313,9 @@
       const rm = `<circle cx="${first[0].toFixed(1)}" cy="${first[1].toFixed(1)}" r="${(rs + 2.5).toFixed(1)}" fill="#FFFFFF" stroke="none"/>` +
                  `<circle cx="${first[0].toFixed(1)}" cy="${first[1].toFixed(1)}" r="${rs.toFixed(1)}" fill="#1C211E" stroke="none"/>` +
                  `<rect x="${(last[0] - re).toFixed(1)}" y="${(last[1] - re).toFixed(1)}" width="${(re * 2).toFixed(1)}" height="${(re * 2).toFixed(1)}" fill="#FFFFFF" stroke="#1C211E" stroke-width="${(1.5 * k).toFixed(1)}" rx="${k.toFixed(1)}"/>`;
-      markers += o + rm + c;
+      markers += rm;
 
-      pins += o + pinsMarkup(r) + c;
+      pins += pinsMarkup(r);
     }
     return casing + lines + detours + markers + pins;
   }
@@ -578,7 +584,7 @@
     map.on('click', onMapClick);
     map.on('dblclick', onMapDblClick);
     map.on('mousemove', onMapMove);
-    map.on('mouseout', () => { ui.cursor = null; ui.hover = null; needsRender = true; });
+    map.on('mouseout', () => { ui.cursor = null; ui.hover = null; setHoverRoute(null); needsRender = true; });
 
     overlay.addEventListener('pointerdown', onHandleDown);
     overlay.addEventListener('dblclick', onHandleDblClick);
@@ -686,16 +692,21 @@
     if (ui.mode === 'draw' || ui.mode === 'edit') e.preventDefault();
     if (ui.mode === 'draw' && ui.drawing) finishDrawing();
   }
+  function setHoverRoute(id) {
+    if (ui.hoverRoute !== id) { ui.hoverRoute = id; needsRender = true; }
+  }
   function onMapMove(e) {
     const wrap = map.getContainer().parentElement;
     if (ui.mode === 'draw') {
       ui.cursor = pt(e);
       if (ui.drawing) needsRender = true;
       wrap.classList.remove('on-route');
+      setHoverRoute(null);
       return;
     }
     const n = nearest(pt(e), HIT_PX);
     wrap.classList.toggle('on-route', !!n);
+    if (!ui.drag) setHoverRoute(n ? n.routeId : null);
     if (ui.mode === 'paint' || ui.mode === 'cut' || ui.mode === 'detour' || ui.mode === 'pin') {
       ui.hover = n;
       needsRender = true;
@@ -795,6 +806,7 @@
     ui.mode = mode;
     ui.paintStart = null;
     ui.hover = null;
+    if (mode === 'draw') ui.hoverRoute = null;
     document.querySelectorAll('#modes button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
     $('mode-detour').setAttribute('aria-pressed', String(mode === 'detour'));
     document.querySelectorAll('.pin-btn').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.type === ui.pinType && mode === 'pin')));
@@ -943,12 +955,9 @@
 
     $('routes').addEventListener('mouseover', (e) => {
       const li = e.target.closest('.route');
-      const id = li ? li.dataset.id : null;
-      if (ui.hoverRoute !== id) { ui.hoverRoute = id; needsRender = true; }
+      setHoverRoute(li ? li.dataset.id : null);
     });
-    $('routes').addEventListener('mouseleave', () => {
-      if (ui.hoverRoute) { ui.hoverRoute = null; needsRender = true; }
-    });
+    $('routes').addEventListener('mouseleave', () => setHoverRoute(null));
 
     $('routes').addEventListener('click', (e) => {
       const b = e.target.closest('[data-act]');
@@ -1000,9 +1009,15 @@
     $('submit-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submitToGallery(); } });
     $('gallery-refresh').addEventListener('click', loadGallery);
     $('gallery-list').addEventListener('click', (e) => {
+      const del = e.target.closest('[data-del]');
+      if (del) { deleteGalleryEntry(del.dataset.del); return; }
+      if (galleryConfirm) { galleryConfirm = null; renderGallery(); }
       const btn = e.target.closest('.gallery-entry');
       if (btn) openGalleryEntry(btn.dataset.id);
     });
+    $('gallery-manage').addEventListener('click', openManageDialog);
+    $('manage-go').addEventListener('click', unlockGallery);
+    $('manage-password').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); unlockGallery(); } });
     $('share-routes').addEventListener('click', openShareDialog);
     $('share-name').addEventListener('input', generateShareURL);
     $('share-copy-btn').addEventListener('click', () => {
@@ -1045,7 +1060,7 @@
     document.addEventListener('keydown', (e) => {
       const tag = (e.target.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
-      if ($('export-dialog').open || $('share-dialog').open || $('incoming-dialog').open || $('submit-dialog').open) return;
+      if ($('export-dialog').open || $('share-dialog').open || $('incoming-dialog').open || $('submit-dialog').open || $('manage-dialog').open) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); return; }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const key = e.key.toLowerCase();
@@ -1282,12 +1297,86 @@
       return;
     }
     empty.hidden = true;
-    list.innerHTML = [...galleryEntries].reverse().map((e) =>
-      `<li><button type="button" class="gallery-entry" data-id="${esc(e.id)}">
+    list.innerHTML = [...galleryEntries].reverse().map((e) => {
+      const confirming = galleryConfirm === e.id;
+      const del = adminPassword
+        ? `<button type="button" class="route-delete${confirming ? ' confirming' : ''}" data-del="${esc(e.id)}" aria-label="Delete ${esc(e.name)} from the gallery">${confirming ? 'Delete?' : 'Delete'}</button>`
+        : '';
+      return `<li><button type="button" class="gallery-entry" data-id="${esc(e.id)}">
         <span class="gallery-name">${esc(e.name)}</span>
         <span class="gallery-meta">${e.routeCount} route${e.routeCount !== 1 ? 's' : ''} · ${fmtDate(e.submittedAt)}</span>
-      </button></li>`
-    ).join('');
+      </button>${del}</li>`;
+    }).join('');
+  }
+
+  // ------------------------------------------------------ gallery admin
+  let adminPassword = null;  // kept in memory only: reloading the page locks it again
+  let galleryConfirm = null; // id of the entry whose Delete was clicked once
+
+  async function adminRequest(action, body) {
+    const res = await fetch(`${API}?action=${action}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.error) {
+      const err = new Error(data.error || 'Server error ' + res.status);
+      err.status = res.status;
+      throw err;
+    }
+    return data;
+  }
+
+  function setManaging(password) {
+    adminPassword = password;
+    galleryConfirm = null;
+    $('gallery-manage').setAttribute('aria-pressed', String(!!password));
+    $('gallery-manage').textContent = password ? 'Done' : 'Manage';
+    renderGallery();
+  }
+
+  function openManageDialog() {
+    if (adminPassword) { setManaging(null); return; }
+    $('manage-password').value = '';
+    $('manage-status').textContent = '';
+    $('manage-go').disabled = false;
+    $('manage-dialog').showModal();
+    setTimeout(() => $('manage-password').focus(), 50);
+  }
+
+  async function unlockGallery() {
+    const password = $('manage-password').value;
+    if (!password) { $('manage-password').focus(); return; }
+    $('manage-go').disabled = true;
+    $('manage-status').textContent = 'Checking…';
+    try {
+      await adminRequest('check', { password });
+      $('manage-dialog').close();
+      setManaging(password);
+      toast('Gallery unlocked. Delete buttons are shown next to each submission.');
+    } catch (e) {
+      $('manage-status').textContent = e.message;
+      $('manage-go').disabled = false;
+      $('manage-password').select();
+    }
+  }
+
+  async function deleteGalleryEntry(id) {
+    if (galleryConfirm !== id) { galleryConfirm = id; renderGallery(); return; }
+    const entry = galleryEntries.find((e) => e.id === id);
+    galleryConfirm = null;
+    try {
+      await adminRequest('delete', { password: adminPassword, id });
+      galleryEntries = galleryEntries.filter((e) => e.id !== id);
+      renderGallery();
+      toast(`"${entry ? entry.name : 'Submission'}" was deleted from the gallery.`);
+    } catch (e) {
+      if (e.status === 403) setManaging(null);
+      if (e.status === 404) loadGallery();
+      else renderGallery();
+      toast('Could not delete: ' + e.message);
+    }
   }
 
   function openGalleryEntry(id) {

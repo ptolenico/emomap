@@ -171,7 +171,11 @@ select {
   transition: background .15s ease, border-color .15s ease;
 }
 .gallery-entry:hover { background: var(--panel); border-left-color: var(--pencil-dark); }
-.gallery-name { font-weight: 700; }
+.gallery-list li { display: flex; align-items: center; gap: 4px; }
+.gallery-entry { flex: 1; min-width: 0; }
+.gallery-name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.block-head-actions { display: flex; gap: 5px; }
+#gallery-manage[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #FFFFFF; }
 .gallery-meta { font-size: .8em; color: var(--muted); font-style: italic; }
 
 /* ---------- routes (like the species list) ---------- */
@@ -283,11 +287,11 @@ select {
 }
 .dialog label { display: grid; gap: 4px; font-size: .92em; color: var(--muted); }
 .dialog .opt { font-size: .85em; font-style: italic; }
-.dialog input[type="text"] {
+.dialog input[type="text"], .dialog input[type="password"] {
   border: 0; border-bottom: 1px dashed var(--pencil-dark); background: transparent;
   padding: 5px 2px; color: #000000; font-weight: 700;
 }
-.dialog input[type="text"]:focus-visible { outline: none; border-bottom: 2px solid #000000; }
+.dialog input[type="text"]:focus-visible, .dialog input[type="password"]:focus-visible { outline: none; border-bottom: 2px solid #000000; }
 .dialog input[type="text"]::placeholder { color: #AAAAAA; font-weight: 400; font-style: italic; }
 .dialog select { width: 100%; padding: 5px 6px; }
 .dialog .check { display: flex; align-items: center; gap: 8px; color: var(--text); }

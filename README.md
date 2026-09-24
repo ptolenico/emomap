@@ -56,6 +56,17 @@ Each route stays a single LineString. Painted stretches are stored as fractions 
 
 Work is saved in the browser automatically (`localStorage`), which means it only exists on that device and in that browser. Use **Export GeoJSON** to keep or share it.
 
+## Gallery
+
+**Submit to gallery…** publishes the current routes so every visitor sees them under **Gallery**. Submissions are stored by `api/routes.php` in `data/routes.json` (PHP needed on the server; `data/` is blocked from direct access by its `.htaccess`).
+
+To delete submissions, set an admin password once on the server:
+
+1. Copy `api/config.example.php` to `api/config.php`.
+2. Replace `change-me` with a password of your choice.
+
+Then click **Manage** in the Gallery, enter the password, and each submission gets a **Delete** button (click it twice to confirm). **Done** locks it again; so does reloading the page. `api/config.php` is ignored by git, so the password never lands in the repository — upload it to the server separately.
+
 ## Data format
 
 **Export GeoJSON** writes a FeatureCollection with two kinds of features:
