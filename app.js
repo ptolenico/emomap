@@ -1032,6 +1032,7 @@
     $('incoming-merge').addEventListener('click', () => { $('incoming-dialog').close(); loadIncoming(true); });
     $('export-geojson').addEventListener('click', exportGeoJSON);
     $('import-geojson').addEventListener('change', importGeoJSON);
+    $('import-gpx').addEventListener('change', importGPX);
     $('export-svg').addEventListener('click', exportSVG);
     $('export-image').addEventListener('click', openExportDialog);
     $('export-form').addEventListener('submit', onExportSubmit);
@@ -1166,15 +1167,83 @@
         });
       }
       if (!added.length) { toast('No lines found in that file.'); return; }
-      pushUndo();
-      state.routes.push(...added);
-      state.activeId = added[0].id;
-      commit();
-      const b = new maplibregl.LngLatBounds();
-      added.forEach((r) => r.coords.forEach((c) => b.extend(c)));
-      map.fitBounds(b, { padding: 80, maxZoom: 17 });
-      toast(`Imported ${added.length} route${added.length > 1 ? 's' : ''}.`);
+      addImported(added);
     });
+  }
+
+  // GPX tracks (<trk>/<trkseg>/<trkpt>) and routes (<rte>/<rtept>); each track segment becomes a route.
+  function importGPX(e) {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    file.text().then((txt) => {
+      const doc = new DOMParser().parseFromString(txt, 'application/xml');
+      if (doc.getElementsByTagName('parsererror').length) { toast('That file is not valid GPX.'); return; }
+      const all = (el, tag) => [...el.getElementsByTagNameNS('*', tag)];
+      const nameOf = (el) => {
+        const n = [...el.children].find((c) => c.localName === 'name');
+        return (n && n.textContent.trim()) || file.name.replace(/\.[^.]+$/, '');
+      };
+      const toCoords = (pts) => simplify(pts.map((p) => [parseFloat(p.getAttribute('lon')), parseFloat(p.getAttribute('lat'))])
+        .filter(([lng, lat]) => Number.isFinite(lng) && Number.isFinite(lat) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180));
+      const lines = [];
+      all(doc, 'trk').forEach((trk) => {
+        const segs = all(trk, 'trkseg').map((s) => toCoords(all(s, 'trkpt'))).filter((c) => c.length >= 2);
+        segs.forEach((coords, j) => lines.push({ name: nameOf(trk) + (segs.length > 1 ? ` (${j + 1})` : ''), coords }));
+      });
+      all(doc, 'rte').forEach((rte) => lines.push({ name: nameOf(rte), coords: toCoords(all(rte, 'rtept')) }));
+      const added = lines.filter((l) => l.coords.length >= 2).map((l) => ({
+        id: newId(), name: l.name, coords: l.coords, segs: [], detours: [], pins: []
+      }));
+      if (!added.length) { toast('No tracks or routes found in that GPX file.'); return; }
+      addImported(added);
+    });
+  }
+
+  // Cleans a GPS recording: averages out jitter over ±SMOOTH_M metres along the track, then
+  // Douglas–Peucker keeps only points that bend the line by more than TOL_M metres.
+  const SMOOTH_M = 12, TOL_M = 5;
+  function simplify(coords) {
+    const pts = coords.filter((c, i) => !i || c[0] !== coords[i - 1][0] || c[1] !== coords[i - 1][1]);
+    if (pts.length < 3) return pts;
+    const cosLat = Math.cos(pts[0][1] * Math.PI / 180);
+    const raw = pts.map(([lng, lat]) => [lng * 111320 * cosLat, lat * 110540]);
+    const along = [0];
+    for (let i = 1; i < raw.length; i++) along.push(along[i - 1] + Math.hypot(raw[i][0] - raw[i - 1][0], raw[i][1] - raw[i - 1][1]));
+    const xy = raw.map((p, i) => {
+      if (i === 0 || i === raw.length - 1) return p;
+      let sx = 0, sy = 0, n = 0;
+      for (let j = i; j >= 0 && along[i] - along[j] <= SMOOTH_M; j--) { sx += raw[j][0]; sy += raw[j][1]; n++; }
+      for (let j = i + 1; j < raw.length && along[j] - along[i] <= SMOOTH_M; j++) { sx += raw[j][0]; sy += raw[j][1]; n++; }
+      return [sx / n, sy / n];
+    });
+    const keep = new Uint8Array(pts.length);
+    keep[0] = keep[pts.length - 1] = 1;
+    const stack = [[0, pts.length - 1]];
+    while (stack.length) {
+      const [a, b] = stack.pop();
+      const [x1, y1] = xy[a], [x2, y2] = xy[b];
+      const dx = x2 - x1, dy = y2 - y1, len2 = dx * dx + dy * dy;
+      let far = -1, farD = TOL_M;
+      for (let i = a + 1; i < b; i++) {
+        const t = len2 ? Math.max(0, Math.min(1, ((xy[i][0] - x1) * dx + (xy[i][1] - y1) * dy) / len2)) : 0;
+        const d = Math.hypot(xy[i][0] - (x1 + dx * t), xy[i][1] - (y1 + dy * t));
+        if (d > farD) { far = i; farD = d; }
+      }
+      if (far > 0) { keep[far] = 1; stack.push([a, far], [far, b]); }
+    }
+    return xy.filter((_, i) => keep[i]).map(([x, y]) => [x / (111320 * cosLat), y / 110540]);
+  }
+
+  function addImported(added) {
+    pushUndo();
+    state.routes.push(...added);
+    state.activeId = added[0].id;
+    commit();
+    const b = new maplibregl.LngLatBounds();
+    added.forEach((r) => r.coords.forEach((c) => b.extend(c)));
+    map.fitBounds(b, { padding: 80, maxZoom: 17 });
+    toast(`Imported ${added.length} route${added.length > 1 ? 's' : ''}.`);
   }
 
   // ---------------------------------------------------------------- sharing
