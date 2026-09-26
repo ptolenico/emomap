@@ -76,6 +76,8 @@ Then click **Manage** in the Gallery, enter the password, and each submission ge
 
 **Import GeoJSON** reads route features back, painted stretches included. It also accepts any plain LineString or MultiLineString, which comes in as a neutral route.
 
+**Import GPX** reads tracks and routes from a `.gpx` file (from a phone app, Strava, Komoot, a bike computer…). Each track segment and each route becomes a neutral route, named after the track. GPS recordings are cleaned on the way in: jitter is averaged out over about 12 m and points that don't change the shape by more than 5 m are dropped, so a recording with thousands of points becomes a route with a few dozen that is easy to paint and edit. Waypoints are ignored.
+
 **Export image…** saves the current view as PNG or JPEG. You can add a title block (with the date, number of routes and total km), a legend of the feelings on the map, and choose whether to include the basemap. Resolution can be 1× (screen), 2× or 3× (print). The basemap is re-rendered at the chosen resolution, and the lines are drawn as vectors, so they stay sharp. The map credit is always included.
 
 **Export SVG (lines)** saves just the lines, positioned as in the current view, for Illustrator.
