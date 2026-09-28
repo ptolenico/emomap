@@ -9,7 +9,7 @@
   const E = window.EmotionLines;
   const START = { center: [16.372, 48.198], zoom: 13.2 }; // Vienna, incl. Favoriten
   const STORE_KEY = 'affect-routes-v1';
-  const ORDER = ['neutral', 'happiness', 'sadness', 'fear', 'anger', 'tired'];
+  const ORDER = ['neutral', 'happiness', 'sadness', 'fear', 'anger', 'tired', 'surprise', 'disgust'];
   const API = 'api/routes.php';
   const PIN_ORDER = ['pickup', 'dropoff', 'barrier', 'wait', 'exchange', 'violation'];
   const PIN_LABEL = { pickup: 'Pick up', dropoff: 'Drop off', barrier: 'Barrier', wait: 'Wait', exchange: 'Exchange', violation: 'Violation' };

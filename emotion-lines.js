@@ -27,6 +27,8 @@
     sadness:   { label: 'Sadness',   hex: '#4A6A8C' },
     fear:      { label: 'Fear',      hex: '#4E3B78' },
     anger:     { label: 'Anger',     hex: '#D1352B' },
+    surprise:  { label: 'Surprise',  hex: '#1C9E8A' },
+    disgust:   { label: 'Disgust',   hex: '#7A8B35' },
     tired:     { label: 'Tired',     hex: '#7B5030' },
     neutral:   { label: 'Neutral',   hex: '#7D857F' }
   };
@@ -207,18 +209,56 @@
       return [stroke(poly(q), 1.6 * k * (0.8 + 0.5 * p), { opacity: 0.7 + 0.3 * p })];
     },
 
-    // Slow, heavy bilateral sway with noise-modulated amplitude — the line barely
-    // keeps its rhythm, drooping through long, unhurried oscillations.
+    // EKG heartbeat: flat baseline punctuated by sharp P-QRS-T spikes — a jolt of recognition.
+    surprise(G, k, t, env) {
+      const beatLen = 28 * k;
+      const ph = t == null ? 0 : (t * 16 * k) % beatLen;
+      const H = 5.5 * k;
+      const q = [];
+      for (let s = 0; s <= G.L; s += 0.4) {
+        const pos = ((s - ph) % beatLen + beatLen) % beatLen;
+        const u = pos / beatLen;
+        let v = 0;
+        if (u < 0.18)                  v = 1.0 * k * Math.sin(Math.PI * u / 0.18);          // P wave
+        else if (u < 0.22)             v = -0.7 * k * Math.sin(Math.PI * (u - 0.18) / 0.04); // Q dip
+        else if (u < 0.28)             { const r = (u - 0.22) / 0.06; v = H * (r < 0.5 ? r / 0.5 : 1 - (r - 0.5) / 0.5); } // R spike
+        else if (u < 0.33)             v = -1.5 * k * Math.sin(Math.PI * (u - 0.28) / 0.05); // S dip
+        else if (u < 0.50)             v = 2.0 * k * Math.sin(Math.PI * (u - 0.33) / 0.17);  // T wave
+        q.push(local(G, s, G.up * v * env(s), 1));
+      }
+      return [stroke(poly(q), 1.8 * k)];
+    },
+
+    // Simple even squiggle: the original disgust line.
+    disgust(G, k, t, env) {
+      const lam = 8 * k, A = 3 * k;
+      const ph = t == null ? 0 : t * 9 * k;
+      const q = [];
+      for (let s = 0; s <= G.L; s += 0.5) {
+        q.push(local(G, s, A * Math.sin(2 * Math.PI * (s - ph) / lam) * env(s), 1));
+      }
+      return [stroke(poly(q), 1.6 * k)];
+    },
+
+    // Heavy nods: long flat stretches with slow, deep sags — nodding off.
     tired(G, k, t, env) {
-      const lam = 26 * k, A = 3.2 * k;
-      const ph = t == null ? 0 : t * 5 * k;
+      const cycLen = 34 * k;
+      const ph = t == null ? 0 : t * 3.5 * k;
+      const A = 4.5 * k;
       const q = [];
       for (let s = 0; s <= G.L; s += 0.7) {
-        const sag = 0.3 + 0.7 * (noise(s / (lam * 2.3), 17) * 0.5 + 0.5);
-        const v = G.up * A * sag * Math.sin(2 * Math.PI * (s - ph) / lam) * env(s);
-        q.push(local(G, s, v, 1));
+        const pos = ((s - ph) % cycLen + cycLen) % cycLen;
+        const u = pos / cycLen;
+        let v = 0;
+        if (u > 0.22 && u < 0.78) {
+          // power < 1 broadens the sag bottom so it spends more time at full droop
+          v = Math.pow(Math.sin(Math.PI * (u - 0.22) / 0.56), 0.7)
+            * (0.65 + 0.35 * (noise(s / (cycLen * 1.8), 31) * 0.5 + 0.5))
+            * A;
+        }
+        q.push(local(G, s, -G.up * v * env(s), 1));
       }
-      return [stroke(poly(q), 2.3 * k, { opacity: 0.78 })];
+      return [stroke(poly(q), 2.2 * k, { opacity: 0.80 })];
     },
 
   };
