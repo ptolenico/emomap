@@ -142,7 +142,7 @@ kbd {
 }
 .brush:hover { background: var(--panel); transform: translateX(2px); }
 .brush[aria-pressed="true"] { background: var(--panel); border-left-color: var(--ink); }
-.brush svg { width: 92px; height: 20px; display: block; overflow: visible; }
+.brush svg { width: 92px; height: 26px; display: block; overflow: hidden; }
 .brush .name { font-weight: 700; color: var(--c); }
 .brush[data-e="neutral"] .name { color: var(--muted); }
 

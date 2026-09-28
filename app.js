@@ -875,13 +875,14 @@
   }
 
   function linePreview(e, w, h, k) {
-    return `<svg viewBox="0 0 ${w} ${h}" aria-hidden="true">${E.renderPoints([[3, h / 2], [w - 3, h / 2]], e, { scale: k, colour: E.EMOTIONS[e].hex })}</svg>`;
+    const y0 = Math.round(h * 0.73); // lower baseline gives upward spikes more room
+    return `<svg viewBox="0 0 ${w} ${h}" aria-hidden="true">${E.renderPoints([[3, y0], [w - 3, y0]], e, { scale: k, colour: E.EMOTIONS[e].hex })}</svg>`;
   }
 
   function renderBrushes() {
     $('brushes').innerHTML = ORDER.map((e, i) => `
       <button type="button" class="brush" id="brush-${e}" data-e="${e}" aria-pressed="${ui.brush === e}" style="--c:${E.EMOTIONS[e].hex}">
-        ${linePreview(e, 96, 20, 1)}
+        ${linePreview(e, 96, 26, 1)}
         <span class="name">${LABEL[e]}</span>
         <kbd>${i + 1}</kbd>
       </button>`).join('');
