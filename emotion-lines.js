@@ -154,7 +154,7 @@
     sadness(G, k, t, env) {
       const sag = 13 * k, flat = 3 * k, cyc = sag + flat, D = 3 * k;
       const breath = t == null ? 1 : 0.7 + 0.3 * (0.5 + 0.5 * Math.cos(t * 1.5));
-      const ph = t == null ? 0 : t * 1.2 * k;
+      const ph = t == null ? 0 : t * 4.0 * k;
       const q = [];
       for (let s = 0; s <= G.L; s += 0.6) {
         const pos = ((s - ph) % cyc + cyc) % cyc;
@@ -215,16 +215,16 @@
     surprise(G, k, t, env) {
       const beatLen = 28 * k;
       const ph = t == null ? 0 : (t * 16 * k) % beatLen;
-      const H = 5.5 * k;
+      const H = 9 * k;
       const q = [];
       for (let s = 0; s <= G.L; s += 0.4) {
         const pos = ((s - ph) % beatLen + beatLen) % beatLen;
         const u = pos / beatLen;
         let v = 0;
         if (u < 0.18)                  v = 1.0 * k * Math.sin(Math.PI * u / 0.18);          // P wave
-        else if (u < 0.22)             v = -0.7 * k * Math.sin(Math.PI * (u - 0.18) / 0.04); // Q dip
+        else if (u < 0.22)             v = -1.5 * k * Math.sin(Math.PI * (u - 0.18) / 0.04); // Q dip
         else if (u < 0.28)             { const r = (u - 0.22) / 0.06; v = H * (r < 0.5 ? r / 0.5 : 1 - (r - 0.5) / 0.5); } // R spike
-        else if (u < 0.33)             v = -1.5 * k * Math.sin(Math.PI * (u - 0.28) / 0.05); // S dip
+        else if (u < 0.33)             v = -2.5 * k * Math.sin(Math.PI * (u - 0.28) / 0.05); // S dip
         else if (u < 0.50)             v = 2.0 * k * Math.sin(Math.PI * (u - 0.33) / 0.17);  // T wave
         q.push(local(G, s, G.up * v * env(s), 1));
       }
