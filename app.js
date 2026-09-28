@@ -1679,5 +1679,113 @@
     toastTimer = setTimeout(() => { t.hidden = true; }, 4200);
   }
 
+  // --------------------------------------------------------- address search
+  (function initSearch() {
+    const input = $('search-input');
+    const clearBtn = $('search-clear');
+    const resultsList = $('search-results');
+    let debounceTimer = 0;
+    let searchMarker = null;
+
+    function removePinMarker() {
+      if (searchMarker) { searchMarker.remove(); searchMarker = null; }
+    }
+
+    function closeResults() {
+      resultsList.hidden = true;
+      resultsList.innerHTML = '';
+      input.setAttribute('aria-expanded', 'false');
+    }
+
+    function showResults(items) {
+      resultsList.innerHTML = '';
+      if (!items.length) {
+        const li = document.createElement('li');
+        li.className = 'search-spinner';
+        li.textContent = 'No results found.';
+        resultsList.appendChild(li);
+      } else {
+        items.forEach((item, i) => {
+          const li = document.createElement('li');
+          li.setAttribute('role', 'option');
+          li.setAttribute('aria-selected', 'false');
+          const name = item.name || item.display_name.split(',')[0];
+          const sub = item.display_name.replace(name + ', ', '');
+          li.innerHTML = `<span class="sr-main">${esc(name)}</span><span class="sr-sub">${esc(sub)}</span>`;
+          li.addEventListener('mousedown', (e) => {
+            e.preventDefault();
+            selectResult(item, name);
+          });
+          if (i === 0) li.setAttribute('aria-selected', 'true');
+          resultsList.appendChild(li);
+        });
+      }
+      resultsList.hidden = false;
+      input.setAttribute('aria-expanded', 'true');
+    }
+
+    function selectResult(item, label) {
+      input.value = label || item.display_name.split(',')[0];
+      clearBtn.hidden = false;
+      closeResults();
+      removePinMarker();
+      const lng = parseFloat(item.lon), lat = parseFloat(item.lat);
+      map.flyTo({ center: [lng, lat], zoom: Math.max(map.getZoom(), 15), duration: 800 });
+      const el = document.createElement('div');
+      el.className = 'search-pin';
+      el.innerHTML = `<svg viewBox="0 0 24 32" fill="none" xmlns="http://www.w3.org/2000/svg" width="24" height="32">
+        <path d="M12 1C7.03 1 3 5.03 3 10c0 6.75 9 21 9 21s9-14.25 9-21c0-4.97-4.03-9-9-9z" fill="#555555" stroke="#FFFFFF" stroke-width="1.5"/>
+        <circle cx="12" cy="10" r="3.5" fill="#FFFFFF"/>
+      </svg>`;
+      el.style.cssText = 'cursor:default;';
+      searchMarker = new maplibregl.Marker({ element: el, anchor: 'bottom' })
+        .setLngLat([lng, lat])
+        .addTo(map);
+    }
+
+    async function doSearch(q) {
+      resultsList.innerHTML = '<li class="search-spinner">Searching…</li>';
+      resultsList.hidden = false;
+      input.setAttribute('aria-expanded', 'true');
+      try {
+        const url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=json&limit=5&addressdetails=0`;
+        const res = await fetch(url, { headers: { 'Accept-Language': 'en' } });
+        if (!res.ok) throw new Error('network');
+        const data = await res.json();
+        showResults(data);
+      } catch (e) {
+        resultsList.innerHTML = '<li class="search-spinner">Search unavailable.</li>';
+      }
+    }
+
+    input.addEventListener('input', () => {
+      const q = input.value.trim();
+      clearBtn.hidden = !q;
+      if (!q) { closeResults(); removePinMarker(); return; }
+      clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => doSearch(q), 320);
+    });
+
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { closeResults(); input.blur(); }
+      if (e.key === 'Enter') {
+        const sel = resultsList.querySelector('[aria-selected="true"]');
+        if (sel) sel.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      }
+    });
+
+    clearBtn.addEventListener('click', () => {
+      input.value = '';
+      clearBtn.hidden = true;
+      closeResults();
+      removePinMarker();
+      input.focus();
+    });
+
+    document.addEventListener('click', (e) => {
+      if (!$('search-box').contains(e.target)) closeResults();
+    });
+  })();
+
   init();
 })();
