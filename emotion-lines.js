@@ -148,17 +148,19 @@
       return [stroke(poly(q), 2 * k)];
     },
 
-    // Sighing droops: slow, smooth sags between long flat stretches. No cusps,
-    // no added marks. Motion: slow breathing.
+    // Persistent droops: dense, rhythmic sags with only brief flat stretches
+    // between — a steady ache that rarely lets up. Motion: slow spatial drift
+    // with gentle breathing in amplitude.
     sadness(G, k, t, env) {
-      const droop = 22 * k, flat = 12 * k, cyc = droop + flat, D = 3 * k;
+      const sag = 13 * k, flat = 3 * k, cyc = sag + flat, D = 3 * k;
       const breath = t == null ? 1 : 0.7 + 0.3 * (0.5 + 0.5 * Math.cos(t * 1.5));
+      const ph = t == null ? 0 : t * 1.2 * k;
       const q = [];
       for (let s = 0; s <= G.L; s += 0.6) {
-        const x = s - flat / 2 - cyc * Math.floor((s - flat / 2) / cyc);
+        const pos = ((s - ph) % cyc + cyc) % cyc;
         let v = 0;
-        if (x < droop) {
-          const u = Math.pow(x / droop, 1.4); // bottom sits late: a slow sink
+        if (pos < sag) {
+          const u = Math.pow(pos / sag, 1.4); // bottom sits late: a slow sink
           v = D * breath * Math.pow(Math.sin(Math.PI * u), 2);
         }
         q.push(local(G, s, -G.up * v * env(s), 1));
@@ -240,21 +242,20 @@
       return [stroke(poly(q), 1.6 * k)];
     },
 
-    // Heavy nods: long flat stretches with slow, deep sags — nodding off.
+    // Heavy nods: long flat stretches punctuated by rare, slow sags — nodding
+    // off. The long rests between sags make the effort of staying awake visible.
     tired(G, k, t, env) {
-      const cycLen = 34 * k;
-      const ph = t == null ? 0 : t * 3.5 * k;
-      const A = 4.5 * k;
+      const cycLen = 50 * k;
+      const ph = t == null ? 0 : t * 2.5 * k;
+      const A = 5 * k;
       const q = [];
       for (let s = 0; s <= G.L; s += 0.7) {
         const pos = ((s - ph) % cycLen + cycLen) % cycLen;
         const u = pos / cycLen;
         let v = 0;
-        if (u > 0.22 && u < 0.78) {
-          // power < 1 broadens the sag bottom so it spends more time at full droop
-          v = Math.pow(Math.sin(Math.PI * (u - 0.22) / 0.56), 0.7)
-            * (0.65 + 0.35 * (noise(s / (cycLen * 1.8), 31) * 0.5 + 0.5))
-            * A;
+        if (u > 0.30 && u < 0.70) {
+          // power < 1 broadens the sag bottom so it lingers at full droop
+          v = Math.pow(Math.sin(Math.PI * (u - 0.30) / 0.40), 0.7) * A;
         }
         q.push(local(G, s, -G.up * v * env(s), 1));
       }
