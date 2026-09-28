@@ -876,7 +876,7 @@
 
   function linePreview(e, w, h, k) {
     const y0 = Math.round(h * 0.73); // lower baseline gives upward spikes more room
-    return `<svg viewBox="0 0 ${w} ${h}" aria-hidden="true">${E.renderPoints([[3, y0], [w - 3, y0]], e, { scale: k, colour: E.EMOTIONS[e].hex })}</svg>`;
+    return `<svg viewBox="0 0 ${w} ${h}" overflow="hidden" aria-hidden="true">${E.renderPoints([[3, y0], [w - 3, y0]], e, { scale: k, colour: E.EMOTIONS[e].hex })}</svg>`;
   }
 
   function renderBrushes() {

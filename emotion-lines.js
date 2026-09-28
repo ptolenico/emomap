@@ -215,7 +215,7 @@
     surprise(G, k, t, env) {
       const beatLen = 28 * k;
       const ph = t == null ? 0 : (t * 16 * k) % beatLen;
-      const H = 9 * k;
+      const H = 6.5 * k;
       const q = [];
       for (let s = 0; s <= G.L; s += 0.4) {
         const pos = ((s - ph) % beatLen + beatLen) % beatLen;
