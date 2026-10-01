@@ -27,6 +27,8 @@
   --disgust: #7A8B35;
   --tired: #7B5030;
   --neutral: #7D857F;
+  --stressed: #CC4F14;
+  --lost: #6088A4;
   --hand: "Comic Neue", "Comic Sans MS", "Chalkboard SE", "Segoe Print", cursive, sans-serif;
   /* a hand-drawn wavy underline */
 }
@@ -102,6 +104,8 @@ kbd {
 }
 .block-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .empty, .note { margin: 0; color: var(--muted); font-size: .86em; font-style: italic; }
+.block .check { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: .86em; margin-top: 8px; }
+.block .check input { accent-color: #333333; width: 15px; height: 15px; margin: 0; }
 
 /* pencil buttons, like the species filters */
 .seg { display: inline-flex; gap: 6px; }
@@ -368,6 +372,48 @@ select {
 .search-spinner {
   padding: 8px 12px; font-size: .85em; font-style: italic; color: var(--muted);
 }
+
+/* ---------- route stats button ---------- */
+.route-stats {
+  border: 0; background: transparent; cursor: pointer; padding: 2px 5px; border-radius: 3px;
+  color: var(--muted); line-height: 0; flex: none;
+}
+.route-stats:hover { color: var(--ink); background: var(--panel); }
+.route-stats svg { display: block; width: 13px; height: 11px; }
+
+/* ---------- stats dialog ---------- */
+.stats-dialog { width: min(460px, calc(100vw - 32px)); }
+#stats-content { display: grid; gap: 14px; }
+.stats-meta { margin: 0; font-size: .86em; font-style: italic; color: var(--muted); }
+.stats-section { display: grid; gap: 8px; }
+.stats-h3 {
+  margin: 0; font: 700 .82em/1.1 var(--hand);
+  text-transform: uppercase; letter-spacing: .07em; color: var(--muted);
+}
+.stats-strip { height: 14px; border-radius: 5px; }
+.stats-rows { display: grid; gap: 5px; }
+.stats-row {
+  display: grid;
+  grid-template-columns: 64px minmax(72px, 92px) 1fr 36px;
+  align-items: center; gap: 8px;
+}
+.stats-row-preview svg { width: 64px; height: 22px; display: block; overflow: hidden; }
+.stats-row-label { font-weight: 700; font-size: .86em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stats-row-bar { height: 8px; background: var(--rule); border-radius: 4px; overflow: hidden; }
+.stats-row-fill { height: 100%; border-radius: 4px; }
+.stats-row-pct { font-size: .8em; font-weight: 700; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+.stats-pins-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+  gap: 6px;
+}
+.stats-pin-item {
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  padding: 8px 6px 7px; border: 1px dashed var(--pencil); border-radius: 6px; text-align: center;
+}
+.stats-pin-item svg { width: 26px; height: 26px; overflow: visible; display: block; }
+.stats-pin-name { font-size: .75em; color: var(--muted); font-weight: 700; }
+.stats-pin-count { font-size: 1.15em; font-weight: 700; color: var(--ink); line-height: 1; }
 
 @media (prefers-reduced-motion: reduce) {
   * { scroll-behavior: auto !important; transition: none !important; }

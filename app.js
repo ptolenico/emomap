@@ -9,15 +9,18 @@
   const E = window.EmotionLines;
   const START = { center: [16.372, 48.198], zoom: 13.2 }; // Vienna, incl. Favoriten
   const STORE_KEY = 'affect-routes-v1';
-  const ORDER = ['neutral', 'happiness', 'sadness', 'fear', 'anger', 'tired', 'surprise', 'disgust'];
+  const ORDER = ['neutral', 'happiness', 'sadness', 'fear', 'anger', 'tired', 'surprise', 'disgust', 'stressed', 'lost'];
   const API = 'api/routes.php';
-  const PIN_ORDER = ['pickup', 'dropoff', 'barrier', 'wait', 'exchange', 'violation'];
-  const PIN_LABEL = { pickup: 'Pick up', dropoff: 'Drop off', barrier: 'Barrier', wait: 'Wait', exchange: 'Exchange', violation: 'Violation' };
-  const PIN_PREVIEW_VB = { pickup: '-12 -12 24 24', dropoff: '-12 -12 24 24', barrier: '-12 -12 24 24', wait: '-12 -12 24 24', exchange: '-11 -22 22 25', violation: '-14 -16 28 26' };
-  const PIN_PROMPT = { pickup: 'What did you pick up?', dropoff: 'What did you drop off?', barrier: 'What kind of obstacle?', wait: 'How long did you wait?', exchange: 'What was said?', violation: 'What kind of violation?' };
-  const PIN_PLACEHOLDER = { pickup: 'e.g. parcel, groceries', dropoff: 'e.g. delivered, left at door', barrier: 'e.g. parked car, scaffolding', wait: 'e.g. 5 min, red light', exchange: 'Type here…', violation: 'e.g. ran red light, wrong way' };
+  const PIN_ORDER = ['pickup', 'dropoff', 'barrier', 'wait', 'activity', 'exchange', 'danger', 'violation'];
+  const PIN_LABEL = { pickup: 'Pick up', dropoff: 'Drop off', barrier: 'Barrier', wait: 'Wait', activity: 'Activity time', exchange: 'Exchange', danger: 'Danger', violation: 'Violation' };
+  const PIN_PREVIEW_VB = { pickup: '-12 -12 24 24', dropoff: '-12 -12 24 24', barrier: '-12 -12 24 24', wait: '-12 -12 24 24', activity: '-12 -12 24 24', exchange: '-11 -22 22 25', danger: '-12 -12 24 24', violation: '-14 -16 28 26' };
+  const PIN_PROMPT = { pickup: 'What did you pick up?', dropoff: 'What did you drop off?', barrier: 'What kind of obstacle?', wait: 'How long did you wait?', activity: 'What activity took place?', exchange: 'What was said?', danger: 'What was dangerous?', violation: 'What kind of violation?' };
+  const PIN_PLACEHOLDER = { pickup: 'e.g. parcel, groceries', dropoff: 'e.g. delivered, left at door', barrier: 'e.g. parked car, scaffolding', wait: 'e.g. 5 min, red light', activity: 'e.g. loading, sorting', exchange: 'Type here…', danger: 'e.g. aggressive driver, pothole', violation: 'e.g. ran red light, wrong way' };
   const LABEL = Object.fromEntries(ORDER.map((k) => [k, E.EMOTIONS[k].label]));
   const HIT_PX = 14;
+  const LANE_STEP_PX = 14; // px between adjacent lanes in a bundle
+  const OVERLAP_CELL  = 20; // spatial hash cell size (px)
+  let laneCache = null;    // { key: string, offsets: Map<routeId, number> }
 
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -27,7 +30,7 @@
   const state = {
     routes: [],            // { id, name, coords: [[lng, lat], …], segs: [{ a, b, e }] }
     activeId: null,
-    settings: { animated: !reduceMotion, scale: 1.4, basemap: 100 }
+    settings: { animated: !reduceMotion, scale: 1.4, basemap: 100, fanRoutes: true }
   };
   const ui = {
     mode: 'draw',
@@ -62,6 +65,8 @@
         state.activeId = saved.activeId;
         Object.assign(state.settings, saved.settings || {});
         if (reduceMotion) state.settings.animated = false;
+        const fanCb = $('fan-routes');
+        if (fanCb) fanCb.checked = state.settings.fanRoutes !== false;
       }
     } catch (e) { /* storage unavailable: start empty */ }
     if (!byId(state.activeId)) state.activeId = state.routes.length ? state.routes[0].id : null;
@@ -242,7 +247,8 @@
     let best = null;
     const order = state.routes.slice().sort((x, y) => (y.id === state.activeId) - (x.id === state.activeId));
     for (const r of order) {
-      const P = view(r).proj, { cum, L } = metrics(r);
+      const offsetPx = laneCache && state.settings.fanRoutes ? (laneCache.offsets.get(r.id) || 0) : 0;
+      const P = offsetPoints(view(r).proj, offsetPx), { cum, L } = metrics(r);
       for (let i = 1; i < P.length; i++) {
         const [x1, y1] = P[i - 1], [x2, y2] = P[i];
         const dx = x2 - x1, dy = y2 - y1, len2 = dx * dx + dy * dy || 1;
@@ -282,6 +288,64 @@
   });
   const poly = (pts) => pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join('');
 
+  function offsetPoints(pts, offsetPx) {
+    if (!offsetPx || pts.length < 2) return pts;
+    return pts.map((p, i) => {
+      const prev = pts[Math.max(0, i - 1)], next = pts[Math.min(pts.length - 1, i + 1)];
+      const tx = next[0] - prev[0], ty = next[1] - prev[1];
+      const len = Math.hypot(tx, ty) || 1;
+      return [p[0] - ty / len * offsetPx, p[1] + tx / len * offsetPx];
+    });
+  }
+
+  function computeLaneOffsets(routes) {
+    const key = viewVersion + ':' + geomVersion;
+    if (laneCache && laneCache.key === key) return laneCache.offsets;
+
+    const grids = routes.map((r) => {
+      const m = new Map();
+      for (const [x, y] of view(r).proj) {
+        const k = `${Math.floor(x / OVERLAP_CELL)},${Math.floor(y / OVERLAP_CELL)}`;
+        if (!m.has(k)) m.set(k, true);
+      }
+      return m;
+    });
+
+    const adj = routes.map(() => new Set());
+    for (let i = 0; i < routes.length; i++) {
+      for (const [x, y] of view(routes[i]).proj) {
+        const cx = Math.floor(x / OVERLAP_CELL), cy = Math.floor(y / OVERLAP_CELL);
+        for (let j = 0; j < routes.length; j++) {
+          if (i === j || adj[i].has(j)) continue;
+          for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+            if (grids[j].has(`${cx + dx},${cy + dy}`)) { adj[i].add(j); adj[j].add(i); }
+          }
+        }
+      }
+    }
+
+    const visited = new Uint8Array(routes.length);
+    const offsets = new Map();
+    for (let start = 0; start < routes.length; start++) {
+      if (visited[start]) continue;
+      const group = [];
+      const queue = [start];
+      while (queue.length) {
+        const cur = queue.pop();
+        if (visited[cur]) continue;
+        visited[cur] = 1;
+        group.push(cur);
+        for (const nb of adj[cur]) if (!visited[nb]) queue.push(nb);
+      }
+      group.forEach((ri, lane) => {
+        offsets.set(routes[ri].id, (lane - (group.length - 1) / 2) * LANE_STEP_PX);
+      });
+    }
+
+    laneCache = { key, offsets };
+    return offsets;
+  }
+
   // The hovered route is drawn last, on top, with everything else dimmed beneath it.
   function routeMarkup(t, forExport) {
     const hovered = !forExport && byId(ui.hoverRoute);
@@ -292,30 +356,35 @@
 
   function routeLayers(routes, t, forExport) {
     const k = state.settings.scale;
+    const laneOffsets = state.settings.fanRoutes && state.routes.length > 1
+      ? computeLaneOffsets(state.routes)
+      : null;
     let casing = '', lines = '', detours = '', markers = '', pins = '';
     for (const r of routes) {
       const v = view(r), isActive = r.id === state.activeId && !forExport;
+      const offsetPx = laneOffsets ? (laneOffsets.get(r.id) || 0) : 0;
+      const proj = offsetPoints(v.proj, offsetPx);
 
-      let rc = `<path d="${poly(v.proj)}" fill="none" stroke="#FFFFFF" stroke-opacity="${isActive ? 0.95 : 0.7}" stroke-width="${(isActive ? 13 : 11) * k}" stroke-linecap="round" stroke-linejoin="round"/>`;
-      if (isActive) rc += `<path d="${poly(v.proj)}" fill="none" stroke="#1C211E" stroke-opacity=".18" stroke-width="${13 * k + 2}" stroke-linecap="round" stroke-linejoin="round" style="mix-blend-mode:multiply"/>` +
-        `<path d="${poly(v.proj)}" fill="none" stroke="#FFFFFF" stroke-width="${13 * k}" stroke-linecap="round" stroke-linejoin="round"/>`;
+      let rc = `<path d="${poly(proj)}" fill="none" stroke="#FFFFFF" stroke-opacity="${isActive ? 0.95 : 0.7}" stroke-width="${(isActive ? 13 : 11) * k}" stroke-linecap="round" stroke-linejoin="round"/>`;
+      if (isActive) rc += `<path d="${poly(proj)}" fill="none" stroke="#1C211E" stroke-opacity=".18" stroke-width="${13 * k + 2}" stroke-linecap="round" stroke-linejoin="round" style="mix-blend-mode:multiply"/>` +
+        `<path d="${poly(proj)}" fill="none" stroke="#FFFFFF" stroke-width="${13 * k}" stroke-linecap="round" stroke-linejoin="round"/>`;
       casing += rc;
 
       let rl = '';
-      for (const p of v.pieces) rl += `<g data-e="${p.e}">${E.renderPoints(p.pts, p.e, lineOpts(p.e, t))}</g>`;
+      for (const p of v.pieces) rl += `<g data-e="${p.e}">${E.renderPoints(offsetPoints(p.pts, offsetPx), p.e, lineOpts(p.e, t))}</g>`;
       lines += rl;
 
-      detours += detourMarkup(r);
+      detours += detourMarkup(r, offsetPx);
 
       // Start marker: filled circle; end marker: hollow square
-      const first = v.proj[0], last = v.proj[v.proj.length - 1];
+      const first = proj[0], last = proj[proj.length - 1];
       const rs = 5 * k, re = 4.5 * k;
       const rm = `<circle cx="${first[0].toFixed(1)}" cy="${first[1].toFixed(1)}" r="${(rs + 2.5).toFixed(1)}" fill="#FFFFFF" stroke="none"/>` +
                  `<circle cx="${first[0].toFixed(1)}" cy="${first[1].toFixed(1)}" r="${rs.toFixed(1)}" fill="#1C211E" stroke="none"/>` +
                  `<rect x="${(last[0] - re).toFixed(1)}" y="${(last[1] - re).toFixed(1)}" width="${(re * 2).toFixed(1)}" height="${(re * 2).toFixed(1)}" fill="#FFFFFF" stroke="#1C211E" stroke-width="${(1.5 * k).toFixed(1)}" rx="${k.toFixed(1)}"/>`;
       markers += rm;
 
-      pins += pinsMarkup(r);
+      pins += pinsMarkup(r, offsetPx);
     }
     return casing + lines + detours + markers + pins;
   }
@@ -387,12 +456,12 @@
     const d = `M${f(top[0] + tx * armW)} ${f(top[1] + ty * armW)}L${f(top[0])} ${f(top[1])}L${f(bot[0])} ${f(bot[1])}L${f(bot[0] + tx * armW)} ${f(bot[1] + ty * armW)}`;
     return `<path d="${d}" fill="none" stroke="${DETOUR_COLOUR}" stroke-width="${sw.toFixed(1)}" stroke-linecap="round" stroke-linejoin="round"/>`;
   }
-  function detourMarkup(r) {
+  function detourMarkup(r, offsetPx = 0) {
     if (!r.detours || !r.detours.length) return '';
     const k = state.settings.scale;
     let html = '';
     for (const d of r.detours) {
-      const pts = project(sliceCoords(r, d.a, d.b));
+      const pts = offsetPoints(project(sliceCoords(r, d.a, d.b)), offsetPx);
       if (pts.length < 2) continue;
       html += `<path d="${poly(pts)}" fill="none" stroke="${DETOUR_COLOUR}" stroke-opacity="0.18" stroke-width="${(20 * k).toFixed(1)}" stroke-linecap="round" stroke-linejoin="round"/>`;
       html += bracketSVG(pts[0], pts[1], k);
@@ -460,12 +529,13 @@
     }
     if (type === 'wait') {
       const r = 9 * k;
-      return `<circle cx="${f(cx)}" cy="${f(cy)}" r="${f(r + 2.5)}" fill="#FFFFFF" stroke="none"/>` +
+      const hw = 4.5*k, hh = 5.5*k, nw = 1.5*k;
+      const hourglass = `M${f(cx-hw)},${f(cy-hh)}H${f(cx+hw)}L${f(cx+nw)},${f(cy)}L${f(cx+hw)},${f(cy+hh)}H${f(cx-hw)}L${f(cx-nw)},${f(cy)}Z`;
+      const sand = `M${f(cx-nw)},${f(cy+0.5*k)}L${f(cx+nw)},${f(cy+0.5*k)}L${f(cx+hw)},${f(cy+hh)}L${f(cx-hw)},${f(cy+hh)}Z`;
+      return `<circle cx="${f(cx)}" cy="${f(cy)}" r="${f(r+2.5)}" fill="#FFFFFF" stroke="none"/>` +
              `<circle cx="${f(cx)}" cy="${f(cy)}" r="${f(r)}" fill="#FFFFFF" stroke="#1C211E" stroke-width="${f(sw)}"/>` +
-             `<circle cx="${f(cx)}" cy="${f(cy)}" r="${f(r - 2.5*k)}" fill="none" stroke="#1C211E" stroke-width="${f(0.75*k)}" opacity="0.35"/>` +
-             `<line x1="${f(cx)}" y1="${f(cy)}" x2="${f(cx - 1.5*k)}" y2="${f(cy - 5.5*k)}" stroke="#1C211E" stroke-width="${f(1.8*k)}" stroke-linecap="round"/>` +
-             `<line x1="${f(cx)}" y1="${f(cy)}" x2="${f(cx + 4*k)}" y2="${f(cy - 2.5*k)}" stroke="#1C211E" stroke-width="${f(1.4*k)}" stroke-linecap="round"/>` +
-             `<circle cx="${f(cx)}" cy="${f(cy)}" r="${f(k)}" fill="#1C211E"/>` +
+             `<path d="${hourglass}" fill="#FFFFFF" stroke="#1C211E" stroke-width="${f(1.5*k)}" stroke-linejoin="round"/>` +
+             `<path d="${sand}" fill="#1C211E"/>` +
              labelText(text, cy + r + 11*k);
     }
     if (type === 'exchange') {
@@ -500,13 +570,40 @@
              `<circle cx="${f(cx)}" cy="${f(bot - ht*0.20)}" r="${f(2.0*k)}" fill="#1C211E"/>` +
              labelText(text, bot + 10*k);
     }
+    if (type === 'danger') {
+      const r = 9 * k;
+      const bolt = `M${f(cx+2*k)},${f(cy-6*k)}L${f(cx-3*k)},${f(cy+1*k)}L${f(cx)},${f(cy+1*k)}L${f(cx-2*k)},${f(cy+6*k)}L${f(cx+3*k)},${f(cy-1*k)}L${f(cx)},${f(cy-1*k)}Z`;
+      return `<circle cx="${f(cx)}" cy="${f(cy)}" r="${f(r+2.5)}" fill="#FFFFFF" stroke="none"/>` +
+             `<circle cx="${f(cx)}" cy="${f(cy)}" r="${f(r)}" fill="#FFFFFF" stroke="#1C211E" stroke-width="${f(sw)}"/>` +
+             `<path d="${bolt}" fill="#1C211E"/>` +
+             labelText(text, cy + r + 11*k);
+    }
+    if (type === 'activity') {
+      const r = 9 * k;
+      return `<circle cx="${f(cx)}" cy="${f(cy)}" r="${f(r + 2.5)}" fill="#FFFFFF" stroke="none"/>` +
+             `<circle cx="${f(cx)}" cy="${f(cy)}" r="${f(r)}" fill="#FFFFFF" stroke="#1C211E" stroke-width="${f(sw)}"/>` +
+             `<circle cx="${f(cx)}" cy="${f(cy)}" r="${f(r - 2.5*k)}" fill="none" stroke="#1C211E" stroke-width="${f(0.75*k)}" opacity="0.35"/>` +
+             `<line x1="${f(cx)}" y1="${f(cy)}" x2="${f(cx - 1.5*k)}" y2="${f(cy - 5.5*k)}" stroke="#1C211E" stroke-width="${f(1.8*k)}" stroke-linecap="round"/>` +
+             `<line x1="${f(cx)}" y1="${f(cy)}" x2="${f(cx + 4*k)}" y2="${f(cy - 2.5*k)}" stroke="#1C211E" stroke-width="${f(1.4*k)}" stroke-linecap="round"/>` +
+             `<circle cx="${f(cx)}" cy="${f(cy)}" r="${f(k)}" fill="#1C211E"/>` +
+             labelText(text, cy + r + 11*k);
+    }
     return '';
   }
-  function pinsMarkup(r) {
+  function pinsMarkup(r, offsetPx = 0) {
     if (!r.pins || !r.pins.length) return '';
     const k = state.settings.scale;
     const { L } = metrics(r);
-    const pos = r.pins.map((pin) => project([coordAt(r, pin.f * L).c])[0]);
+    const pos = r.pins.map((pin) => {
+      const [x, y] = project([coordAt(r, pin.f * L).c])[0];
+      if (!offsetPx) return [x, y];
+      const fL = pin.f * L;
+      const step = Math.min(5, L * 0.005);
+      const a = project([coordAt(r, Math.max(0, fL - step)).c])[0];
+      const b = project([coordAt(r, Math.min(L, fL + step)).c])[0];
+      const tx = b[0] - a[0], ty = b[1] - a[1], len = Math.hypot(tx, ty) || 1;
+      return [x - ty / len * offsetPx, y + tx / len * offsetPx];
+    });
 
     // Assign stagger sides to pins whose screen centres are within 40px of each other
     const sides = r.pins.map(() => 0);
@@ -886,7 +983,7 @@
       <button type="button" class="brush" id="brush-${e}" data-e="${e}" aria-pressed="${ui.brush === e}" style="--c:${E.EMOTIONS[e].hex}">
         ${linePreview(e, 96, 26, 1)}
         <span class="name">${LABEL[e]}</span>
-        <kbd>${i + 1}</kbd>
+        <kbd>${i < 9 ? i + 1 : 0}</kbd>
       </button>`).join('');
   }
   function renderPinButtons() {
@@ -907,6 +1004,61 @@
 
   const km = (m) => (m / 1000).toFixed(2);
 
+  function openStatsDialog(r) {
+    const { L } = metrics(r);
+    const ps = pieces(r);
+    const coverage = {};
+    ORDER.forEach((e) => { coverage[e] = 0; });
+    ps.forEach((p) => { coverage[p.e] += p.b - p.a; });
+    const present = ORDER.filter((e) => coverage[e] > 1e-4);
+    const paintedFrac = 1 - (coverage.neutral || 0);
+    const pinCounts = {};
+    PIN_ORDER.forEach((t) => { pinCounts[t] = 0; });
+    (r.pins || []).forEach((p) => { if (pinCounts[p.type] !== undefined) pinCounts[p.type]++; });
+    const usedPins = PIN_ORDER.filter((t) => pinCounts[t] > 0);
+
+    const stripSpans = ps.map((p) =>
+      `<span style="flex:${(p.b - p.a).toFixed(4)};background:${E.EMOTIONS[p.e].hex}" title="${LABEL[p.e]}"></span>`
+    ).join('');
+
+    const feelingRows = present.map((e) => {
+      const pct = Math.round(coverage[e] * 100);
+      const preview = linePreview(e, 64, 22, 1);
+      return `<div class="stats-row">
+        <div class="stats-row-preview">${preview}</div>
+        <div class="stats-row-label" style="color:${e === 'neutral' ? 'var(--muted)' : E.EMOTIONS[e].hex}">${LABEL[e]}</div>
+        <div class="stats-row-bar"><div class="stats-row-fill" style="width:${pct}%;background:${E.EMOTIONS[e].hex}"></div></div>
+        <div class="stats-row-pct">${pct}%</div>
+      </div>`;
+    }).join('');
+
+    const pinsSection = usedPins.length ? `<section class="stats-section">
+      <h3 class="stats-h3">Points</h3>
+      <div class="stats-pins-grid">${usedPins.map((t) =>
+        `<div class="stats-pin-item">
+          <svg viewBox="${PIN_PREVIEW_VB[t]}" aria-hidden="true">${pinSymbolSVG(0, 0, t, 1)}</svg>
+          <span class="stats-pin-name">${PIN_LABEL[t]}</span>
+          <span class="stats-pin-count">${pinCounts[t]}</span>
+        </div>`).join('')}
+      </div>
+    </section>` : '';
+
+    const detourCount = (r.detours || []).length;
+    const paintedPct = Math.round(paintedFrac * 100);
+    const pinCount = (r.pins || []).length;
+
+    $('stats-content').innerHTML = `<h2 id="stats-h">${esc(r.name)}</h2>
+      <p class="stats-meta">${km(L)} km · ${paintedPct}% painted${detourCount ? ` · ${detourCount} detour${detourCount > 1 ? 's' : ''}` : ''}${pinCount ? ` · ${pinCount} point${pinCount > 1 ? 's' : ''}` : ''}</p>
+      <section class="stats-section">
+        <h3 class="stats-h3">Feelings</h3>
+        <div class="strip stats-strip" aria-hidden="true">${stripSpans}</div>
+        <div class="stats-rows">${feelingRows}</div>
+      </section>
+      ${pinsSection}`;
+
+    $('stats-dialog').showModal();
+  }
+
   function renderPanel() {
     const list = $('routes');
     $('routes-empty').hidden = state.routes.length > 0;
@@ -920,6 +1072,7 @@
           ${isActive
             ? `<input class="route-name" id="name-${r.id}" value="${esc(r.name)}" aria-label="Route name">`
             : `<button type="button" class="route-select" data-act="select">${esc(r.name)}</button>`}
+          <button type="button" class="route-stats" data-act="stats" aria-label="Show stats for ${esc(r.name)}" title="Route statistics"><svg viewBox="0 0 14 12" aria-hidden="true" fill="currentColor"><rect x="1" y="6" width="3" height="6" rx="0.6"/><rect x="5.5" y="3" width="3" height="9" rx="0.6"/><rect x="10" y="0.5" width="3" height="11.5" rx="0.6"/></svg></button>
           <button type="button" class="route-delete${confirming ? ' confirming' : ''}" data-act="delete" aria-label="Delete ${esc(r.name)}">${confirming ? 'Delete?' : 'Delete'}</button>
         </div>
         <div class="route-sub">
@@ -973,6 +1126,7 @@
       else if (act === 'zoom') fitRoute(r);
       else if (act === 'extend') startDrawing(r.id);
       else if (act === 'clear-detours') { if (r.detours && r.detours.length) { pushUndo(); r.detours = []; commit(); } }
+      else if (act === 'stats') openStatsDialog(r);
       else if (act === 'delete') {
         if (ui.confirmDelete !== r.id) { ui.confirmDelete = r.id; renderPanel(); return; }
         deleteRoute(r.id);
@@ -1036,6 +1190,13 @@
     $('export-geojson').addEventListener('click', exportGeoJSON);
     $('import-geojson').addEventListener('change', importGeoJSON);
     $('import-gpx').addEventListener('change', importGPX);
+    $('fan-routes').addEventListener('change', (e) => {
+      state.settings.fanRoutes = e.target.checked;
+      laneCache = null;
+      needsRender = true;
+      save();
+    });
+
     $('export-svg').addEventListener('click', exportSVG);
     $('export-image').addEventListener('click', openExportDialog);
     $('export-form').addEventListener('submit', onExportSubmit);
@@ -1064,7 +1225,7 @@
     document.addEventListener('keydown', (e) => {
       const tag = (e.target.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
-      if ($('export-dialog').open || $('share-dialog').open || $('incoming-dialog').open || $('submit-dialog').open || $('manage-dialog').open) return;
+      if ($('export-dialog').open || $('share-dialog').open || $('incoming-dialog').open || $('submit-dialog').open || $('manage-dialog').open || $('stats-dialog').open) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); return; }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const key = e.key.toLowerCase();
@@ -1073,7 +1234,8 @@
       else if (key === 'e') setMode('edit');
       else if (key === 'c') setMode('cut');
       else if ((key === 'delete' || (key === 'backspace' && ui.mode === 'edit')) && !ui.drawing && active()) { e.preventDefault(); deleteRoute(state.activeId); }
-      else if (/^[1-8]$/.test(key)) setBrush(ORDER[+key - 1]);
+      else if (/^[1-9]$/.test(key) && +key - 1 < ORDER.length) setBrush(ORDER[+key - 1]);
+      else if (key === '0' && ORDER.length > 9) setBrush(ORDER[9]);
       else if (key === 'enter' && ui.drawing) finishDrawing();
       else if (key === 'escape') cancelAction();
       else if (key === 'backspace' && ui.drawing && ui.drawing.coords.length) { e.preventDefault(); ui.drawing.coords.pop(); changed(); updateHint(); }

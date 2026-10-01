@@ -105,6 +105,7 @@
           <button type="button" class="btn-small" id="undo">Undo <kbd>Ctrl Z</kbd></button>
           <button type="button" class="btn-small danger" id="delete-all">Delete all routes</button>
         </div>
+        <label class="check" for="fan-routes"><input type="checkbox" id="fan-routes" checked> Separate overlapping routes</label>
         <p class="note">Routes are saved in this browser automatically.</p>
       </section>
       <footer class="credits">
@@ -235,6 +236,15 @@
         <button type="submit" class="btn-small" value="cancel" formnovalidate>Ignore</button>
         <button type="button" class="btn-small" id="incoming-merge">Add to mine</button>
         <button type="button" class="btn-small primary" id="incoming-replace">Open</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="dialog stats-dialog" id="stats-dialog" aria-labelledby="stats-h">
+    <form method="dialog">
+      <div id="stats-content"></div>
+      <div class="dialog-actions">
+        <button type="submit" class="btn-small primary" value="close">Close</button>
       </div>
     </form>
   </dialog>

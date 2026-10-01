@@ -30,7 +30,9 @@
     surprise:  { label: 'Surprise',  hex: '#1C9E8A' },
     disgust:   { label: 'Disgust',   hex: '#7A8B35' },
     tired:     { label: 'Tired',     hex: '#7B5030' },
-    neutral:   { label: 'Neutral',   hex: '#7D857F' }
+    neutral:   { label: 'Neutral',   hex: '#7D857F' },
+    stressed:  { label: 'Stressed',  hex: '#CC4F14' },
+    lost:      { label: 'Lost',      hex: '#6088A4' }
   };
 
   const NS = 'http://www.w3.org/2000/svg';
@@ -260,6 +262,44 @@
         q.push(local(G, s, -G.up * v * env(s), 1));
       }
       return [stroke(poly(q), 2.2 * k, { opacity: 0.80 })];
+    },
+
+    // Pure square wave: flat plateaus at ±A with sharp vertical transitions.
+    // Motion: the wave races forward.
+    stressed(G, k, t, env) {
+      const A = 3.5 * k, lam = 5 * k;
+      const ph = t == null ? 0 : t * 22 * k;
+      const q = [];
+      for (let s = 0; s <= G.L; s += 0.35) {
+        const sq = Math.sin(2 * Math.PI * (s - ph) / lam) >= 0 ? 1 : -1;
+        q.push(local(G, s, A * sq * env(s), 1));
+      }
+      return [stroke(poly(q), 1.5 * k, { 'stroke-linejoin': 'miter', 'stroke-miterlimit': 10, 'stroke-linecap': 'butt' })];
+    },
+
+    // Prolate cycloid in the path's (arc-length, normal) frame:
+    //   s(θ) = a·(cosθ − 1) + (2a/π)·θ
+    //   v(θ) = a·sinθ
+    // One 2π period advances 4a along the route and self-crosses at each
+    // period boundary, drawing a narrow teardrop loop (θ 0→π, above the
+    // path) followed by a wide sweeping arc (θ π→2π, below) — exactly the
+    // chained cursive-e shape. Motion: gentle amplitude breathing.
+    lost(G, k, t, env) {
+      const a = 4.0 * k, b = 2 * a / Math.PI;
+      const lw = 1.5 * k;
+      const q = [];
+      const theta_max = ((G.L / (4 * a)) + 1) * 2 * Math.PI;
+
+      for (let theta = 0; theta <= theta_max; theta += 0.04) {
+        const s = a * (Math.cos(theta) - 1) + b * theta;
+        if (s < 0 || s > G.L) continue;
+        const anim = t == null ? 1 : 1 + 0.18 * Math.sin(t * 1.4 + theta * 0.5);
+        const sin_t = Math.sin(theta);
+        const boost = sin_t > 0 ? 1 + 0.4 * sin_t : 1; // loop half peaks at 1.4× arc
+        q.push(local(G, s, a * sin_t * boost * anim * env(s) * G.up, 1));
+      }
+
+      return q.length > 1 ? [stroke(poly(q), lw)] : [];
     },
 
   };
