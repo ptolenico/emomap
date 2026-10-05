@@ -359,7 +359,7 @@
     const laneOffsets = state.settings.fanRoutes && state.routes.length > 1
       ? computeLaneOffsets(state.routes)
       : null;
-    let casing = '', lines = '', detours = '', markers = '', pins = '';
+    let casing = '', lines = '', detours = '', markers = '', pins = '', labels = '';
     for (const r of routes) {
       const v = view(r), isActive = r.id === state.activeId && !forExport;
       const offsetPx = laneOffsets ? (laneOffsets.get(r.id) || 0) : 0;
@@ -385,8 +385,12 @@
       markers += rm;
 
       pins += pinsMarkup(r, offsetPx);
+
+      // Route name label near the start marker
+      const fsize = 10.5 * k, lx = first[0] + (rs + 6) * k, ly = first[1] + fsize * 0.35;
+      labels += `<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" font-family="'Comic Neue','Comic Sans MS',cursive" font-size="${fsize.toFixed(1)}" font-weight="700" fill="#1C211E" paint-order="stroke" stroke="#FFFFFF" stroke-width="${(2.5 * k).toFixed(1)}" stroke-linejoin="round">${esc(r.name)}</text>`;
     }
-    return casing + lines + detours + markers + pins;
+    return casing + lines + detours + markers + pins + labels;
   }
 
   function overlayMarkup(t) {
