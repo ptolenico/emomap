@@ -4,21 +4,19 @@ A small web app for mapping delivery routes in Vienna. You draw each route as a 
 
 It is a static site: HTML, CSS and JavaScript with no build step and no server code. Everything runs in the browser.
 
-The interface uses the same sketchy look as the Organisms Democracy perspectivist map: Comic Neue, black ink on dotted white paper, grey buttons, dashed dividers and hand-drawn icons. The basemap uses neutral pencil greys to match.
-
 ## Files
 
-| File | What it is |
-| --- | --- |
-| `index.html` | The app page |
-| `app.js` | Drawing, painting, editing, import/export |
-| `app.css` | Interface styles |
-| `emotion-lines.js` | The line-style generator (same file as in Affect Lines) |
-| `style.json` | Basemap style (OpenFreeMap vector tiles, no API key), editable in Maputnik |
-| `style-raster-basemap-at.json` | Alternative raster basemap: basemap.at grey (no API key) |
-| `style-fallback.js` | Copy of `style.json`, used only when the page is opened from disk |
-| `vendor/` | MapLibre GL JS 5.24.0 (self-hosted, BSD-3 licence) |
-| `fonts/` | Comic Neue (self-hosted, SIL OFL) |
+| File                           | What it is                                                                 |
+| ------------------------------ | -------------------------------------------------------------------------- |
+| `index.html`                   | The app page                                                               |
+| `app.js`                       | Drawing, painting, editing, import/export                                  |
+| `app.css`                      | Interface styles                                                           |
+| `emotion-lines.js`             | The line-style generator (same file as in Affect Lines)                    |
+| `style.json`                   | Basemap style (OpenFreeMap vector tiles, no API key), editable in Maputnik |
+| `style-raster-basemap-at.json` | Alternative raster basemap: basemap.at grey (no API key)                   |
+| `style-fallback.js`            | Copy of `style.json`, used only when the page is opened from disk          |
+| `vendor/`                      | MapLibre GL JS 5.24.0 (self-hosted, BSD-3 licence)                         |
+| `fonts/`                       | Comic Neue (self-hosted, SIL OFL)                                          |
 
 MapLibre and the fonts are served from your own server. No Google Fonts or CDN requests are made, which keeps the page simpler under GDPR. The only third-party requests are for the map tiles and label fonts from OpenFreeMap, or from basemap.at if you use the raster style.
 
@@ -38,19 +36,19 @@ If you open `index.html` straight from disk (`file://`), the browser blocks `sty
 
 ## Using it
 
-| Action | How |
-| --- | --- |
-| Draw a route | **Draw** (`D`), click points on the map, then double-click or press `Enter` (or tap **Finish**). `Backspace` removes the last point; `Esc` cancels. |
-| Paint a stretch | **Paint** (`P`), choose a feeling (`1`–`7`), click the route where the stretch starts, then where it ends. Painting over a stretch replaces it. **Neutral** resets it to neutral. |
-| Change a stretch | Under **Stretches**, pick a new feeling or click **Clear**. Hovering a row highlights that stretch on the map. |
-| Remove part of a route | **Cut** (`C`), or **Cut part** on the selected route: click where the unwanted part starts, then where it ends. Clicks near an end snap to it. Cutting at an end shortens the route; cutting in the middle splits it into two routes; cutting the whole route deletes it. Painted stretches stay where they were. |
-| Remove one stretch | Under **Stretches**, click **Remove** to cut that stretch out of the route (same rules as Cut). |
-| Move or delete points | **Edit** (`E`): drag a point to move it; double-click a point to delete it. |
-| Delete a route | **Delete** next to a route's name, then **Delete?** to confirm. You can also select a route and press `Delete` (or `Backspace` in Edit mode). **Delete all routes** in Data clears everything after a confirmation click. Undo brings deleted routes back. |
-| Add to a route | **Extend** on the selected route, then keep clicking. Painted stretches keep their distances. |
-| Undo | `Ctrl`/`Cmd` + `Z` or **Undo** |
-| View | Switch between animated and static lines, set the line scale, and fade the basemap. |
-| Disgust and surprise shapes | Choose them under **Shapes for disgust and surprise**. |
+| Action                      | How                                                                                                                                                                                                                                                                                                               |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Draw a route                | **Draw** (`D`), click points on the map, then double-click or press `Enter` (or tap **Finish**). `Backspace` removes the last point; `Esc` cancels.                                                                                                                                                               |
+| Paint a stretch             | **Paint** (`P`), choose a feeling (`1`–`7`), click the route where the stretch starts, then where it ends. Painting over a stretch replaces it. **Neutral** resets it to neutral.                                                                                                                                 |
+| Change a stretch            | Under **Stretches**, pick a new feeling or click **Clear**. Hovering a row highlights that stretch on the map.                                                                                                                                                                                                    |
+| Remove part of a route      | **Cut** (`C`), or **Cut part** on the selected route: click where the unwanted part starts, then where it ends. Clicks near an end snap to it. Cutting at an end shortens the route; cutting in the middle splits it into two routes; cutting the whole route deletes it. Painted stretches stay where they were. |
+| Remove one stretch          | Under **Stretches**, click **Remove** to cut that stretch out of the route (same rules as Cut).                                                                                                                                                                                                                   |
+| Move or delete points       | **Edit** (`E`): drag a point to move it; double-click a point to delete it.                                                                                                                                                                                                                                       |
+| Delete a route              | **Delete** next to a route's name, then **Delete?** to confirm. You can also select a route and press `Delete` (or `Backspace` in Edit mode). **Delete all routes** in Data clears everything after a confirmation click. Undo brings deleted routes back.                                                        |
+| Add to a route              | **Extend** on the selected route, then keep clicking. Painted stretches keep their distances.                                                                                                                                                                                                                     |
+| Undo                        | `Ctrl`/`Cmd` + `Z` or **Undo**                                                                                                                                                                                                                                                                                    |
+| View                        | Switch between animated and static lines, set the line scale, and fade the basemap.                                                                                                                                                                                                                               |
+| Disgust and surprise shapes | Choose them under **Shapes for disgust and surprise**.                                                                                                                                                                                                                                                            |
 
 Each route stays a single LineString. Painted stretches are stored as fractions of the route's length, so moving a point doesn't break them.
 
